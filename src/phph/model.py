@@ -89,7 +89,7 @@ class model:
         self.subMats.createBackwardMatrix(self.ls)
         self.subMats.createLocalMatrix(self.ls)
         # solve the boundary probabilities
-        self.__solveBoundary(method="gauss")
+        self.__solveBoundaryRk()
         # precalculations
         self.__storeAllExitPhase()
         self.__storeAllProbPhasei()
@@ -533,6 +533,81 @@ class model:
         ls.generateStateSpace(k)
         return ls.stateSpace
 
+    def __solveBoundaryRk(self) -> None:
+        """
+        Solves the boundary probabilities with the level-dependent matrices R_k and
+        stores them, normalized, in the attribute boundaryProb. The levels from zero
+        to the number of servers, c, are solved by the backward recursion
+
+            R_k = -F_k (L_{k+1} + R_{k+1} B_{k+2})^-1,   k = c-1, ..., 0,
+
+        where F_k, L_k and B_k are the forward, local and backward matrices of
+        level k, and the recursion starts from the corner matrix at level c (the
+        local matrix of level c with the levels above folded in through Neuts'
+        matrix R). Then x_{k+1} = x_k R_k. Using this method, neither the generator
+        of the boundary part nor Gaussian elimination is needed. Also derives Neuts'
+        matrix and stores it in the variable neutsMat of subMats.
+
+        Returns:
+            None
+
+        References:
+            Baumann, H., & Sandmann, W. (2010). Numerical solution of level
+            dependent quasi-birth-and-death processes. Procedia Computer Science,
+            1(1), 1561-1569.
+        """
+
+        c = self.queue.servers
+
+        # derive Neuts' matrix of the homogeneous part
+        self.subMats.createNeutsMatrix(self.eps, method="logred")
+
+        # forward, backward and local matrices of the inhomogeneous part
+        forwardMats = []
+        backwardMats = [None]
+        localMats = [np.asarray(self.queue.arrivalGenerator, dtype=float)]
+        for k in range(c):
+            forwardMats.append(self.subMats.createForwardInhomMatrix(k, k + 1))
+            backwardMats.append(self.subMats.createBackwardInhomMatrix(k + 1, k))
+        for k in range(1, c):
+            localMats.append(
+                self.subMats.createLocalInhomMatrix(
+                    k, forwardMats[k], backwardMats[k]
+                )
+            )
+
+        # backward recursion for R_k, starting from the corner matrix at level c
+        uMat = self.subMats.createCornerMatrix()
+        rMats = [None] * c
+        for k in reversed(range(c)):
+            # R_k = -F_k U_{k+1}^-1
+            rMats[k] = -np.transpose(
+                np.linalg.solve(np.transpose(uMat), np.transpose(forwardMats[k]))
+            )
+            # U_k = L_k + R_k B_{k+1}
+            uMat = localMats[k] + np.matmul(rMats[k], backwardMats[k + 1])
+
+        # solve x_0 U_0 = 0 with one equation replaced by x_0 e = 1
+        A = np.transpose(uMat).copy()
+        A[-1, :] = 1
+        b = np.zeros(A.shape[0])
+        b[-1] = 1
+        x = [np.linalg.solve(A, b)]
+
+        # the remaining boundary levels, x_{k+1} = x_k R_k
+        for k in range(c):
+            x.append(np.matmul(x[k], rMats[k]))
+
+        # normalize, folding in the levels above c through (I-R)^-1
+        l = self.subMats.neutsMat.shape[0]
+        scaler = sum(np.sum(xk) for xk in x[:c]) + np.matmul(
+            x[c],
+            np.linalg.solve(
+                np.subtract(np.identity(l), self.subMats.neutsMat), np.ones(l)
+            ),
+        )
+        self.boundaryProb = np.concatenate(x)[np.newaxis, :] / scaler
+
     def __solveBoundary(self, method: str = "gauss") -> None:
         """
         Solves the boundary probabilities and stores them, normalized, in the
@@ -737,6 +812,7 @@ class model:
             self.queue.serviceInitDistribution,
             self.queue.serviceGenerator,
             self.queue.servers,
+            checkStability=False,
         )
         subMats_s = SubMatrices(queue_s)
         ls = LocalStateSpace(queue_s)
@@ -819,6 +895,7 @@ class model:
             self.queue.serviceInitDistribution,
             self.queue.serviceGenerator,
             self.queue.servers,
+            checkStability=False,
         )
         subMats_s = SubMatrices(queue_s)
         ls = LocalStateSpace(queue_s)

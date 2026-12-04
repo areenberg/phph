@@ -15,9 +15,10 @@ class Queue:
         serviceInitDistribution: np.array,
         serviceGenerator: np.array,
         servers: int,
+        checkStability: bool = True,
     ) -> None:
         """
-        Initializes the queue and checks that it is stable.
+        Initializes the queue and, unless disabled, checks that it is stable.
 
         Args:
             arrivalInitDistribution (np.array): Initial distribution of the
@@ -29,6 +30,10 @@ class Queue:
             serviceGenerator (np.array): Phase-type generator of the service time
                 distribution (matrix).
             servers (int): The number of servers.
+            checkStability (bool, default=True): If True, checks that the queue
+                is stable and prints an error if it is not. Set to False for the
+                internal queues used to evaluate the waiting time distribution,
+                which need not be stable.
         """
 
         # Parameters for the arrival process
@@ -43,7 +48,8 @@ class Queue:
         self.servers = servers
         # check parameters
         self.feasible = True
-        self.checkParameters()
+        if checkStability:
+            self.checkParameters()
 
     def checkParameters(self) -> None:
         """
