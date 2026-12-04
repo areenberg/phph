@@ -244,7 +244,7 @@ class model:
         """
         if self.feasibleParam:
             if type == "actual":  # observed by the customers
-                return self.__probKArrivals(k)
+                return self.__probKArrivals(k).item()
             elif type == "virtual":  # observed by Poisson arrivals
                 return np.sum(self.localStateDist(k))
         else:
