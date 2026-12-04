@@ -10,10 +10,17 @@ and the distributions of the waiting time and the number of customers using chi-
 #   PREAMPLE
 #--------------------------------
 
-import phph
+import os
 import sys
 import numpy as np
 from scipy.stats import f, t
+
+#Load phph from the src-folder so the test can be run without installing
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+)
+
+import phph
 
 #--------------------------------
 #   PARAMETERS
@@ -401,4 +408,4 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
         if not statistic <= critical:
             sys.exit("Validation test failed. Queue %d (%s): probK %s fails the chi-square test (%.3f > %.3f, %d df)." % (case, label, kType, statistic, critical, dof))
 
-print("Validation test successful!")
+print("test_simulation passed!")

@@ -10,10 +10,17 @@ corresponding M/M/C queue.
 #   PREAMPLE
 #--------------------------------
 
-import phph
+import os
 import math
 import sys
 import numpy as np
+
+#Load phph from the src-folder so the test can be run without installing
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
+)
+
+import phph
 
 #--------------------------------
 #   M/M/C FUNCTIONS 
@@ -117,4 +124,4 @@ print(diffWait)
 if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0:
     sys.exit("Validation test failed. The metrics could not be replicated.")
 else:
-    print("Validation test successful!")
+    print("queue_test passed!")
