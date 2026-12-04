@@ -4,29 +4,26 @@ import numpy as np
 
 class Uniformization:
     """
-    Conducts uniformization using a transition rate matrix and
-    an initial probability distribution.
+    Evaluates the state distribution of a continuous-time Markov chain after t
+    units of time using uniformization.
     """
 
-    def __init__(self, initDist, tranMat, uniRate=-1, eps=1e-9):
+    def __init__(
+        self,
+        initDist: np.array,
+        tranMat: np.array,
+        uniRate: float = -1,
+        eps: float = 1e-9,
+    ) -> None:
         """
-        Initialize the Uniformization object.
+        Initializes the uniformization object.
 
-        Parameters
-        ----------
-        initDist : list
-            Initial probability distribution.
-        tranMat : list
-            Transition rate matrix.
-        uniRate : list
-            Uniformization rate (if negative, it is computed automatically).
-        eps : list
-            Tolerance for convergence.
-
-        Returns
-        -------
-        None
-            Initializes the Uniformization object.
+        Args:
+            initDist (np.array): The initial distribution (row vector).
+            tranMat (np.array): The transition rate matrix (matrix).
+            uniRate (float, default=-1): The uniformization rate. Computed from
+                tranMat when negative.
+            eps (float, default=1e-9): The truncation tolerance.
         """
         self.eps = eps
         self.tranMat = tranMat
@@ -40,52 +37,37 @@ class Uniformization:
         # create the stochastic matrix
         self.PMat = self.stochMat()
 
-    def uniformRate(self):
+    def uniformRate(self) -> float:
         """
-        Returns the uniformization rate.
+        Returns the uniformization rate, i.e. the largest absolute diagonal element
+        of the transition rate matrix.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Uniformization rate.
+        Returns:
+            float: The uniformization rate.
         """
         return np.max(np.abs(np.diag(self.tranMat)))
 
-    def stochMat(self):
+    def stochMat(self) -> np.array:
         """
-        Returns the stochastic matrix associated with the transition
-        rate matrix and uniformization rate.
+        Returns the stochastic matrix of the uniformized chain.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        list
-            Stochastic matrix.
+        Returns:
+            np.array: The stochastic matrix (matrix).
         """
         return np.add(
             self.tranMat * (1.0 / self.uniRate), np.identity(self.tranMat.shape[0])
         )
 
-    def numbIter(self, t):
+    def numbIter(self, t: float) -> int:
         """
-        Returns the required number of iterations for the uniformization algorithm.
+        Returns the number of terms needed in the uniformization series to reach
+        the truncation tolerance.
 
-        Parameters
-        ----------
-        t : list
-            Time horizon.
+        Args:
+            t (float): The time.
 
-        Returns
-        -------
-        int
-            Number of iterations.
+        Returns:
+            int: The number of terms.
         """
         sigma = 1
         si = 1
@@ -98,20 +80,16 @@ class Uniformization:
             K += 1
         return K
 
-    def run(self, t):
+    def run(self, t: float) -> np.array:
         """
-        Applies the uniformization algorithm and returns the state
-        distribution after t units of time.
+        Returns the state distribution after t units of time. Splits the time into
+        shorter steps when exp(-rate*t) would underflow.
 
-        Parameters
-        ----------
-        t : list
-            Time horizon.
+        Args:
+            t (float): The time.
 
-        Returns
-        -------
-        list
-            State distribution at time t.
+        Returns:
+            np.array: The state distribution (row vector).
         """
 
         # evaluate risk that self.uniRate*t will lead to underflow

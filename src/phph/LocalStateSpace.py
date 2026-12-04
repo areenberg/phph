@@ -1,40 +1,35 @@
 import numpy as np
 from scipy.special import comb
+from phph.Queue import Queue
 
 
 class LocalStateSpace:
     """
-    Class for generating and analyzing the local state space at a given level
-    in a Quasi-Birth-Death (QBD) process.
+    Generates and compares the states of a level in the quasi-birth-death (QBD)
+    process. A state is a list [s, i], where s holds the number of busy servers
+    in each service phase (np.array) and i is the phase of the arrival process
+    (int).
     """
 
-    def __init__(self, queue):
+    def __init__(self, queue: Queue) -> None:
         """
-        Initialize the LocalStateSpace object.
+        Initializes the local state space.
 
-        Parameters
-        ----------
-        queue : object
-            Queueing system object providing methods such as number of
-            arrival/service phases and number of servers.
+        Args:
+            queue (Queue): The queue the state space belongs to.
         """
         self.queue = queue
 
-    def generateStateSpace(self, l):
+    def generateStateSpace(self, l: int) -> None:
         """
-        Generate the full local state space at level l.
+        Generates the states of level l by combining every service state with every
+        arrival phase. The states are stored in the attribute stateSpace.
 
-        Combines the service state space with the arrival phase states.
+        Args:
+            l (int): The level, i.e. the number of customers in the system.
 
-        Parameters
-        ----------
-        l : int
-            Level in the QBD process.
-
-        Returns
-        -------
-        None
-            The resulting state space is stored in self.stateSpace.
+        Returns:
+            None
         """
 
         # the local state space
@@ -48,19 +43,16 @@ class LocalStateSpace:
             for j in range(self.serviceSpaceSize(l)):
                 self.stateSpace.append([s[j,], i])
 
-    def serviceSpaceSize(self, l):
+    def serviceSpaceSize(self, l: int) -> int:
         """
-        Calculate the size of the state space accounting for the servers only.
+        Returns the number of service states at level l, i.e. the number of ways the
+        busy servers can be distributed over the service phases.
 
-        Parameters
-        ----------
-        l : int
-            Level in the QBD process.
+        Args:
+            l (int): The level, i.e. the number of customers in the system.
 
-        Returns
-        -------
-        int
-            Number of possible service configurations.
+        Returns:
+            int: The number of service states.
         """
 
         if l >= self.queue.servers:
@@ -78,19 +70,16 @@ class LocalStateSpace:
 
         return z
 
-    def serviceStateSpace(self, l):
+    def serviceStateSpace(self, l: int) -> np.array:
         """
-        Generate the state space accounting for servers only.
+        Returns the service states at level l. Each row holds the number of busy
+        servers in each service phase.
 
-        Parameters
-        ----------
-        l : int
-            Level in the QBD process.
+        Args:
+            l (int): The level, i.e. the number of customers in the system.
 
-        Returns
-        -------
-        numpy.ndarray
-            Matrix where each row corresponds to a service configuration.
+        Returns:
+            np.array: The service states (matrix with one row per state).
         """
 
         if l >= self.queue.servers:
@@ -119,24 +108,18 @@ class LocalStateSpace:
                 s[i, 0] = x - smAll
         return s
 
-    def serviceJumpOne(self, s1, s2):
+    def serviceJumpOne(self, s1: list, s2: list) -> list:
         """
-        Returns start and end phases of the jumping server.
-        Returns [-1,-1] if jump is infeasible.
-        s1 and s2 indicates the states (as lists) that are compared.
+        Returns the start and end phase of a server changing phase between the
+        states s1 and s2, which must have the same arrival phase.
 
-        Parameters
-        ----------
-        s1 : list
-            Initial state.
-        s2 : list
-            Target state.
+        Args:
+            s1 (list): The state before the jump.
+            s2 (list): The state after the jump.
 
-        Returns
-        -------
-        list
-            [start_phase, end_phase] if a valid jump occurs,
-            [-1, -1] otherwise.
+        Returns:
+            list: The start and end phase of the server, or [-1, -1] if the states
+                do not differ by exactly one server changing phase.
         """
 
         if s1[1] - s2[1] == 0:
@@ -163,24 +146,18 @@ class LocalStateSpace:
         else:
             return [-1, -1]
 
-    def serviceIncreaseOne(self, s1, s2):
+    def serviceIncreaseOne(self, s1: list, s2: list) -> int:
         """
-        Returns phase of the newly occupied server.
-        Returns -1 if jump is infeasible.
-        s1 and s2 indicates the states (as lists) that are compared.
+        Returns the phase of the server that becomes busy between the states s1
+        and s2.
 
-        Parameters
-        ----------
-        s1 : list
-            Initial state.
-        s2 : list
-            Target state.
+        Args:
+            s1 (list): The state before the jump.
+            s2 (list): The state after the jump.
 
-        Returns
-        -------
-        int
-            Index of the phase where a server was added,
-            or -1 if infeasible.
+        Returns:
+            int: The phase of the new busy server, or -1 if s2 does not have exactly
+                one more busy server than s1.
         """
 
         diff = s2[0] - s1[0]
@@ -199,24 +176,18 @@ class LocalStateSpace:
         else:
             return -1
 
-    def serviceReduceOne(self, s1, s2):
+    def serviceReduceOne(self, s1: list, s2: list) -> int:
         """
-        Returns phase of the newly idle server.
-        Returns -1 if jump is infeasible.
-        s1 and s2 indicates the states (as lists) that are compared.
+        Returns the phase of the server that becomes idle between the states s1 and
+        s2, which must have the same arrival phase.
 
-        Parameters
-        ----------
-        s1 : list
-            Initial state.
-        s2 : list
-            Target state.
+        Args:
+            s1 (list): The state before the jump.
+            s2 (list): The state after the jump.
 
-        Returns
-        -------
-        int
-            Index of the phase where a server was removed,
-            or -1 if infeasible.
+        Returns:
+            int: The phase of the server becoming idle, or -1 if the arrival phases
+                differ or s2 does not have exactly one less busy server than s1.
         """
 
         if s1[1] - s2[1] == 0:
@@ -238,24 +209,18 @@ class LocalStateSpace:
         else:
             return -1
 
-    def arrivalJumpOne(self, s1, s2):
+    def arrivalJumpOne(self, s1: list, s2: list) -> list:
         """
-        Returns the start and end phase of the jumping arrival.
-        Returns [-1,-1] if jump is infeasible.
-        s1 and s2 indicates the states that are compared.
+        Returns the start and end phase of the arrival process between the states s1
+        and s2, which must have the same service state.
 
-        Parameters
-        ----------
-        s1 : list
-            Initial state.
-        s2 : list
-            Target state.
+        Args:
+            s1 (list): The state before the jump.
+            s2 (list): The state after the jump.
 
-        Returns
-        -------
-        list
-            [start_phase, end_phase] if valid,
-            [-1, -1] otherwise.
+        Returns:
+            list: The start and end phase of the arrival process, or [-1, -1] if the
+                service states differ.
         """
 
         diff = s2[0] - s1[0]
@@ -268,22 +233,17 @@ class LocalStateSpace:
         else:
             return [-1, -1]
 
-    def noChange(self, s1, s2):
+    def noChange(self, s1: list, s2: list) -> bool:
         """
-        Returns true if neither the servers nor the arrival change phase.
+        Checks whether the states s1 and s2 are the same.
 
-        Parameters
-        ----------
-        s1 : list
-            Initial state.
-        s2 : list
-            Target state.
+        Args:
+            s1 (list): The first state.
+            s2 (list): The second state.
 
-        Returns
-        -------
-        bool
-            True if neither service nor arrival phases change,
-            False otherwise.
+        Returns:
+            bool: True if neither the servers nor the arrival process differ in
+                phase; otherwise False.
         """
 
         diff = s2[0] - s1[0]

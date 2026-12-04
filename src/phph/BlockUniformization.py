@@ -4,22 +4,21 @@ import numpy as np
 
 class BlockUniformization:
     """
-    Implements the uniformization method for continuous-time Markov chains,
-    exploiting the block matrix structure.
+    Evaluates, by uniformization, the probability that a level-decreasing
+    Markov chain has not been absorbed after t units of time. The chain moves
+    between blocks of states (levels) only through the backward matrix, and the
+    block structure is exploited in the matrix-vector products.
     """
 
-    def __init__(self, bMat, lMat, eps=1e-9):
+    def __init__(self, bMat: np.array, lMat: np.array, eps: float = 1e-9) -> None:
         """
-        Initialize the BlockUniformization object.
+        Initializes the block uniformization object.
 
-        Parameters
-        ----------
-        bMat : numpy.ndarray
-            Block transition matrix representing transitions between blocks.
-        lMat : numpy.ndarray
-            Local transition matrix (typically generator submatrix).
-        eps : float, optional
-            Desired numerical precision for truncation (default is 1e-9).
+        Args:
+            bMat (np.array): The transition rates from a block to the block below
+                (matrix).
+            lMat (np.array): The transition rates within a block (matrix).
+            eps (float, default=1e-9): The truncation tolerance.
         """
         self.eps = eps
         self.bMat = bMat
@@ -31,44 +30,37 @@ class BlockUniformization:
         # create the stochastic blocks
         self.p_bmat, self.p_lmat = self.__stochMat()
 
-    def __uniformRate(self):
+    def __uniformRate(self) -> float:
         """
-        Compute the uniformization rate.
+        Returns the uniformization rate, i.e. the largest absolute diagonal element
+        of the local matrix.
 
-        Returns
-        -------
-        float
-            Maximum absolute value of the diagonal elements of lMat.
+        Returns:
+            float: The uniformization rate.
         """
         return np.max(np.abs(np.diag(self.lMat)))
 
-    def __stochMat(self):
+    def __stochMat(self) -> tuple:
         """
-        Construct the stochastic matrices used in uniformization.
+        Returns the stochastic blocks of the uniformized chain.
 
-        Returns
-        -------
-        tuple of numpy.ndarray
-            (p_bmat, p_lmat) where both matrices are scaled to form
-            stochastic transition matrices.
+        Returns:
+            tuple: The backward block (np.array) and the local block (np.array).
         """
         return self.bMat * (1.0 / self.uniRate), np.add(
             self.lMat * (1.0 / self.uniRate), np.identity(self.lMat.shape[0])
         )
 
-    def __numbIter(self, t):
+    def __numbIter(self, t: float) -> int:
         """
-        Compute the required number of iterations for the uniformization sum.
+        Returns the number of terms needed in the uniformization series to reach
+        the truncation tolerance.
 
-        Parameters
-        ----------
-        t : float
-            Time horizon.
+        Args:
+            t (float): The time.
 
-        Returns
-        -------
-        int
-            Number of iterations needed to satisfy the error tolerance.
+        Returns:
+            int: The number of terms.
         """
 
         sigma = 1
@@ -82,24 +74,18 @@ class BlockUniformization:
             K += 1
         return K
 
-    def run(self, initDist, t):
+    def run(self, initDist: np.array, t: float) -> float:
         """
-        Evaluate the cumulative probability using uniformization.
+        Returns the probability that the chain has not been absorbed after t units of
+        time. Splits the time into shorter steps when exp(-rate*t) would underflow.
 
-        Handles potential numerical underflow by splitting the computation
-        into smaller time steps if necessary.
+        Args:
+            initDist (np.array): The initial distribution over the blocks (row
+                vector). May be modified in place.
+            t (float): The time.
 
-        Parameters
-        ----------
-        initDist : numpy.ndarray
-            Initial probability distribution (row vector).
-        t : float
-            Time horizon.
-
-        Returns
-        -------
-        float
-            Cumulative probability of being in non-absorbing states at time t.
+        Returns:
+            float: The probability of not being absorbed by time t.
         """
 
         # evaluate risk that self.uniRate*t will cause underflow
@@ -119,25 +105,19 @@ class BlockUniformization:
         else:
             return self.__evalDirect(initDist, t)
 
-    def __evalInParts(self, initDist, steps, tvec):
+    def __evalInParts(self, initDist: np.array, steps: int, tvec: np.array) -> float:
         """
-        Applies the uniformization algorithm *in parts* to avoid underflow.
-        Exploits the block structure returning the cumulative probability over
-        the states where the process is *not* absorbed after t units of time.
+        Returns the probability that the chain has not been absorbed, evaluating the
+        uniformization series over several shorter time steps to avoid underflow.
 
-        Parameters
-        ----------
-        initDist : numpy.ndarray
-            Initial probability distribution.
-        steps : int
-            Number of sub-intervals.
-        tvec : numpy.ndarray
-            Array of time intervals for each step.
+        Args:
+            initDist (np.array): The initial distribution over the blocks (row
+                vector).
+            steps (int): The number of time steps.
+            tvec (np.array): The length of each time step (vector).
 
-        Returns
-        -------
-        float
-            Cumulative probability over non-absorbing states.
+        Returns:
+            float: The probability of not being absorbed by the end of the steps.
         """
 
         # initialize
@@ -175,23 +155,18 @@ class BlockUniformization:
 
         return np.sum(newDist)
 
-    def __evalDirect(self, initDist, t):
+    def __evalDirect(self, initDist: np.array, t: float) -> float:
         """
-        Applies the uniformization algorithm.
-        Exploits the block structure returning the cumulative probability over
-        the states where the process is *not* absorbed after t units of time
+        Returns the probability that the chain has not been absorbed after t units of
+        time, evaluating the uniformization series in one step.
 
-        Parameters
-        ----------
-        initDist : numpy.ndarray
-            Initial probability distribution.
-        t : float
-            Time horizon.
+        Args:
+            initDist (np.array): The initial distribution over the blocks (row
+                vector). Modified in place.
+            t (float): The time.
 
-        Returns
-        -------
-        float
-            Cumulative probability over non-absorbing states.
+        Returns:
+            float: The probability of not being absorbed by time t.
         """
 
         # initialize

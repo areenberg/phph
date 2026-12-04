@@ -4,37 +4,31 @@ import numpy as np
 
 class Queue:
     """
-    The fundamental characteristics of the queue.
+    The fundamental characteristics of the queue: the phase-type distributions
+    of the inter-arrival and service times, and the number of servers.
     """
 
     def __init__(
         self,
-        arrivalInitDistribution,
-        arrivalGenerator,
-        serviceInitDistribution,
-        serviceGenerator,
-        servers,
-    ):
+        arrivalInitDistribution: np.array,
+        arrivalGenerator: np.array,
+        serviceInitDistribution: np.array,
+        serviceGenerator: np.array,
+        servers: int,
+    ) -> None:
         """
-        Initialize the queue with arrival and service process parameters.
+        Initializes the queue and checks that it is stable.
 
-        Parameters
-        ----------
-        arrivalInitDistribution : list
-            Initial distribution of the arrival process.
-        arrivalGenerator : list
-            Generator matrix of the arrival process.
-        serviceInitDistribution : list
-            Initial distribution of the service process.
-        serviceGenerator : list
-            Generator matrix of the service process.
-        servers : list
-            Number of servers.
-
-        Returns
-        -------
-        None
-            Initializes the Queue object.
+        Args:
+            arrivalInitDistribution (np.array): Initial distribution of the
+                inter-arrival time distribution (row vector).
+            arrivalGenerator (np.array): Phase-type generator of the inter-arrival
+                time distribution (matrix).
+            serviceInitDistribution (np.array): Initial distribution of the service
+                time distribution (row vector).
+            serviceGenerator (np.array): Phase-type generator of the service time
+                distribution (matrix).
+            servers (int): The number of servers.
         """
 
         # Parameters for the arrival process
@@ -51,18 +45,14 @@ class Queue:
         self.feasible = True
         self.checkParameters()
 
-    def checkParameters(self):
+    def checkParameters(self) -> None:
         """
-        Checks the feasibility of the input parameters.
+        Checks that the queue is stable, i.e. that the arrival rate is less than the
+        service rate times the number of servers. Sets the attribute feasible to False
+        and prints an error if it is not.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        None
-            Updates the feasibility flag and prints an error if infeasible.
+        Returns:
+            None
         """
         arrivalRate = 1 / self.meanInterArrivalTime()
         serviceRate = 1 / self.meanInterServiceTime()
@@ -76,66 +66,42 @@ class Queue:
                 arrivalRate / (serviceRate * self.servers),
             )
 
-    def nPhasesArrival(self):
+    def nPhasesArrival(self) -> int:
         """
-        Returns the number of phases in the arrival process.
+        Returns the number of phases in the inter-arrival time distribution.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        int
-            Number of arrival phases.
+        Returns:
+            int: The number of arrival phases.
         """
         return self.arrivalGenerator.shape[0]
 
-    def nPhasesService(self):
+    def nPhasesService(self) -> int:
         """
-        Returns the number of phases in the service process.
+        Returns the number of phases in the service time distribution.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        int
-            Number of service phases.
+        Returns:
+            int: The number of service phases.
         """
         return self.serviceGenerator.shape[0]
 
-    def meanInterArrivalTime(self):
+    def meanInterArrivalTime(self) -> float:
         """
-        Calculates and returns the mean inter-arrival time.
+        Returns the mean inter-arrival time.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Mean inter-arrival time.
+        Returns:
+            float: The mean inter-arrival time.
         """
         y = -np.matmul(
             self.arrivalInitDistribution, np.linalg.inv(self.arrivalGenerator)
         ).sum()
         return y
 
-    def varianceInterArrivalTime(self):
+    def varianceInterArrivalTime(self) -> float:
         """
-        Calculates and returns the variance of the inter-arrival time.
+        Returns the variance of the inter-arrival time.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Variance of inter-arrival time.
+        Returns:
+            float: The variance of the inter-arrival time.
         """
         y = 2 * (
             np.matmul(
@@ -150,36 +116,24 @@ class Queue:
         )
         return y
 
-    def meanInterServiceTime(self):
+    def meanInterServiceTime(self) -> float:
         """
-        Calculates and returns the mean inter-service time.
+        Returns the mean service time.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Mean inter-service time.
+        Returns:
+            float: The mean service time.
         """
         y = -np.matmul(
             self.serviceInitDistribution, np.linalg.inv(self.serviceGenerator)
         ).sum()
         return y
 
-    def varianceInterServiceTime(self):
+    def varianceInterServiceTime(self) -> float:
         """
-        Calculates and returns the variance of the inter-service time.
+        Returns the variance of the service time.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Variance of inter-service time.
+        Returns:
+            float: The variance of the service time.
         """
         y = 2 * (
             np.matmul(

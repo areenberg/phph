@@ -1,46 +1,37 @@
 import numpy as np
 from phph.LocalStateSpace import LocalStateSpace
+from phph.Queue import Queue
 
 
 class SubMatrices:
     """
-    Derive sub-matrices related to the inhomogeneous and homogeneous
-    parts of the state space.
+    Derives the sub-matrices of the generator of the quasi-birth-death (QBD)
+    process, for both the inhomogeneous part (levels below the number of servers)
+    and the homogeneous part (levels from the number of servers and up), together
+    with Neuts' matrix R.
     """
 
-    def __init__(self, queue):
+    def __init__(self, queue: Queue) -> None:
         """
-        Initialize the SubMatrices object.
+        Initializes the sub-matrices object.
 
-        Parameters
-        ----------
-        queue : list
-            Queue object containing system parameters.
-
-        Returns
-        -------
-        None
-            Initializes the SubMatrices object.
+        Args:
+            queue (Queue): The queue the sub-matrices belong to.
         """
         self.queue = queue
 
-    def createNeutsMatrix(self, eps, method="logred"):
+    def createNeutsMatrix(self, eps: float, method: str = "logred") -> None:
         """
-        Derives Neuts' R matrix (in continuous time).
-        Assumes the backward, local, and forward matrices
-        have been derived.
+        Derives Neuts' matrix R (in continuous time) and stores it in the attribute
+        neutsMat. Assumes the forward, backward and local matrices have been derived.
 
-        Parameters
-        ----------
-        eps : list
-            Convergence tolerance.
-        method : list
-            Method used ("logred" or "stewart").
+        Args:
+            eps (float): The convergence tolerance.
+            method (str, default="logred"): The algorithm, "logred" (logarithmic
+                reduction) or "stewart".
 
-        Returns
-        -------
-        None
-            Stores the computed Neuts matrix.
+        Returns:
+            None
         """
 
         if method == "logred":
@@ -48,20 +39,21 @@ class SubMatrices:
         elif method == "stewart":
             self.stewart(eps)
 
-    def logRed(self, eps):
+    def logRed(self, eps: float) -> None:
         """
-        Derives Neuts' matrix using logarithmic reduction
-        (original implementation in Matlab by B. F. Nielsen).
+        Derives Neuts' matrix R using logarithmic reduction and stores it in the
+        attribute neutsMat. Based on an implementation in Matlab by B. F. Nielsen.
 
-        Parameters
-        ----------
-        eps : list
-            Convergence tolerance.
+        Args:
+            eps (float): The convergence tolerance.
 
-        Returns
-        -------
-        None
-            Stores the computed Neuts matrix.
+        Returns:
+            None
+
+        References:
+            Latouche, G., & Ramaswami, V. (1993). A logarithmic reduction algorithm
+            for quasi-birth-death processes. Journal of Applied Probability, 30(3),
+            650-674.
         """
 
         # initialization
@@ -89,21 +81,20 @@ class SubMatrices:
         Umat = np.add(self.localMat, np.matmul(self.forwardMat, Gmat))
         self.neutsMat = np.matmul(self.forwardMat, np.linalg.inv(-Umat))
 
-    def stewart(self, eps):
+    def stewart(self, eps: float) -> None:
         """
-        Derives Neuts' matrix using the method in:
-        W. J. Stewart (2009), "Probability, Markov Chains, Queues,
-        and Simulation", Princeton University Press
+        Derives Neuts' matrix R by successive substitution and stores it in the
+        variable neutsMat.
 
-        Parameters
-        ----------
-        eps : list
-            Convergence tolerance.
+        Args:
+            eps (float): The convergence tolerance.
 
-        Returns
-        -------
-        None
-            Stores the computed Neuts matrix.
+        Returns:
+            None
+
+        References:
+            Stewart, W. J. (2009). Probability, Markov Chains, Queues, and
+            Simulation. Princeton University Press.
         """
 
         V = np.matmul(self.forwardMat, np.linalg.inv(self.localMat))
@@ -120,19 +111,13 @@ class SubMatrices:
             )
         self.neutsMat = np.copy(Rbis)
 
-    def createFundamentalMatrices(self):
+    def createFundamentalMatrices(self) -> None:
         """
-        Create the fundamental sub-matrix associated with transitions in the
-        homogeneous part of the state space.
+        Derives the forward, backward and local matrices of the homogeneous part of
+        the state space.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        None
-            Initializes forward, backward, and local matrices.
+        Returns:
+            None
         """
 
         # create the local state space
@@ -143,20 +128,16 @@ class SubMatrices:
         self.createBackwardMatrix(ls)
         self.createLocalMatrix(ls)
 
-    def createForwardMatrix(self, ls):
+    def createForwardMatrix(self, ls: LocalStateSpace) -> None:
         """
-        Create the sub-matrix associated with *forward* transitions in the homogenuous
-        part of the state space.
+        Derives the matrix of forward transitions (arrivals) in the homogeneous part
+        of the state space and stores it in the attribute forwardMat.
 
-        Parameters
-        ----------
-        ls : list
-            Local state space.
+        Args:
+            ls (LocalStateSpace): The local state space of the homogeneous levels.
 
-        Returns
-        -------
-        None
-            Stores the forward transition matrix.
+        Returns:
+            None
         """
 
         l = len(ls.stateSpace)
@@ -176,20 +157,17 @@ class SubMatrices:
                         * self.queue.arrivalInitDistribution[0, ls.stateSpace[jidx][1]]
                     )
 
-    def createBackwardMatrix(self, ls):
+    def createBackwardMatrix(self, ls: LocalStateSpace) -> None:
         """
-        Create the sub-matrix associated with *backward* transitions in the homogenuous
-        part of the state space.
+        Derives the matrix of backward transitions (service completions) in the
+        homogeneous part of the state space and stores it in the attribute
+        backwardMat.
 
-        Parameters
-        ----------
-        ls : list
-            Local state space.
+        Args:
+            ls (LocalStateSpace): The local state space of the homogeneous levels.
 
-        Returns
-        -------
-        None
-            Stores the backward transition matrix.
+        Returns:
+            None
         """
 
         l = len(ls.stateSpace)
@@ -216,20 +194,17 @@ class SubMatrices:
                         * self.queue.serviceInitDistribution[0, sj[1]]
                     )
 
-    def createLocalMatrix(self, ls):
+    def createLocalMatrix(self, ls: LocalStateSpace) -> None:
         """
-        Create the sub-matrix associated with *local* transitions in the homogenuous
-        part of the state space.
+        Derives the matrix of local transitions (phase changes) in the homogeneous
+        part of the state space and stores it in the attribute localMat. Assumes the
+        forward and backward matrices have been derived.
 
-        Parameters
-        ----------
-        ls : list
-            Local state space.
+        Args:
+            ls (LocalStateSpace): The local state space of the homogeneous levels.
 
-        Returns
-        -------
-        None
-            Stores the local transition matrix.
+        Returns:
+            None
         """
 
         l = len(ls.stateSpace)
@@ -265,22 +240,17 @@ class SubMatrices:
         for sidx in range(l):
             self.localMat[sidx, sidx] = -sm[sidx]
 
-    def createForwardInhomMatrix(self, i, j):
+    def createForwardInhomMatrix(self, i: int, j: int) -> np.array:
         """
-        Create a sub-matrix associated with *forward* transitions from level i
-        to level j in the inhomogenuous part of the state space. Assumes i<j.
+        Returns the matrix of forward transitions from level i to level j in the
+        inhomogeneous part of the state space. Assumes i<j.
 
-        Parameters
-        ----------
-        i : list
-            Source level.
-        j : list
-            Target level.
+        Args:
+            i (int): The level transitions start from.
+            j (int): The level transitions end in.
 
-        Returns
-        -------
-        list
-            Forward inhomogeneous transition matrix.
+        Returns:
+            np.array: The forward transition rates (matrix).
         """
         ls_i = LocalStateSpace(self.queue)
         ls_j = LocalStateSpace(self.queue)
@@ -307,22 +277,17 @@ class SubMatrices:
                     )
         return mat
 
-    def createBackwardInhomMatrix(self, i, j):
+    def createBackwardInhomMatrix(self, i: int, j: int) -> np.array:
         """
-        Create a sub-matrix associated with *backward* transitions from level i
-        to level j in the inhomogenuous part of the state space. Assumes i>j.
+        Returns the matrix of backward transitions from level i to level j in the
+        inhomogeneous part of the state space. Assumes i>j.
 
-        Parameters
-        ----------
-        i : list
-            Source level.
-        j : list
-            Target level.
+        Args:
+            i (int): The level transitions start from.
+            j (int): The level transitions end in.
 
-        Returns
-        -------
-        list
-            Backward inhomogeneous transition matrix.
+        Returns:
+            np.array: The backward transition rates (matrix).
         """
 
         ls_i = LocalStateSpace(self.queue)
@@ -343,24 +308,24 @@ class SubMatrices:
                     mat[sidx, jidx] = self.queue.serviceExitRates[ns, 0] * sp[ns]
         return mat
 
-    def createLocalInhomMatrix(self, i, forwardInhomMat, backwardInhomMat):
+    def createLocalInhomMatrix(
+        self,
+        i: int,
+        forwardInhomMat: np.array,
+        backwardInhomMat: np.array,
+    ) -> np.array:
         """
-        Create a sub-matrix associated with *local* transitions in level i
-        in the inhomogenuous part of the state space. Assumes i>0.
+        Returns the matrix of local transitions in level i of the inhomogeneous part
+        of the state space. The diagonal makes the rows of the generator sum to zero,
+        including the forward and backward transitions. Assumes i>0.
 
-        Parameters
-        ----------
-        i : list
-            Level index.
-        forwardInhomMat : list
-            Forward inhomogeneous matrix.
-        backwardInhomMat : list
-            Backward inhomogeneous matrix.
+        Args:
+            i (int): The level.
+            forwardInhomMat (np.array): The forward transitions out of level i.
+            backwardInhomMat (np.array): The backward transitions out of level i.
 
-        Returns
-        -------
-        list
-            Local inhomogeneous transition matrix.
+        Returns:
+            np.array: The local transition rates (matrix).
         """
 
         ls_i = LocalStateSpace(self.queue)
@@ -402,20 +367,14 @@ class SubMatrices:
             mat[sidx, sidx] = -sm[sidx]
         return mat
 
-    def createCornerMatrix(self):
+    def createCornerMatrix(self) -> np.array:
         """
-        Creates the sub-matrix in the lower right corner of the inhomogenuous part
-        of the major transition rate matrix. The corner matrix corresponds to the
-        sub-matrix at the levels that is equal to the number of servers. Assumes the local,
-        backward, and Neut's matrices have been derived.
+        Returns the sub-matrix in the lower right corner of the boundary part of the
+        generator, i.e. the local matrix of the level equal to the number of servers
+        with the levels above it folded in through Neuts' matrix. Assumes the local,
+        backward and Neuts' matrices have been derived.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        list
-            Corner matrix.
+        Returns:
+            np.array: The corner matrix (matrix).
         """
         return np.add(self.localMat, np.matmul(self.neutsMat, self.backwardMat))

@@ -8,41 +8,40 @@ from phph.BlockUniformization import BlockUniformization
 
 class model:
     """
-    Evaluate the state distribution of the QBD and various
-    performance metrics of the queue.
+    PH/PH/c queue model. Solves the queue as a quasi-birth-death (QBD) process and
+    evaluates its performance metrics, as observed by arriving customers
+    ("actual") or by Poisson arrivals, i.e. in continuous time ("virtual").
     """
 
     def __init__(
         self,
-        arrivalInitDistribution,
-        arrivalGenerator,
-        serviceInitDistribution,
-        serviceGenerator,
-        servers,
-        eps=1e-9,
-    ):
+        arrivalInitDistribution: np.array,
+        arrivalGenerator: np.array,
+        serviceInitDistribution: np.array,
+        serviceGenerator: np.array,
+        servers: int,
+        eps: float = 1e-9,
+    ) -> None:
         """
-        Initialize the model with arrival and service parameters.
+        Initializes the model and solves the QBD process.
 
-        Parameters
-        ----------
-        arrivalInitDistribution : list
-            Initial distribution of the arrival process.
-        arrivalGenerator : list
-            Generator matrix of the arrival process.
-        serviceInitDistribution : list
-            Initial distribution of the service process.
-        serviceGenerator : list
-            Generator matrix of the service process.
-        servers : list
-            Number of servers.
-        eps : float
-            Tolerance for numerical operations.
+        Args:
+            arrivalInitDistribution (np.array): Initial distribution of the
+                inter-arrival time distribution (row vector). A list or NumPy
+                array/matrix.
+            arrivalGenerator (np.array): Phase-type generator of the inter-arrival
+                time distribution (matrix). A list of lists or NumPy array/matrix.
+            serviceInitDistribution (np.array): Initial distribution of the service
+                time distribution (row vector). A list or NumPy array/matrix.
+            serviceGenerator (np.array): Phase-type generator of the service time
+                distribution (matrix). A list of lists or NumPy array/matrix.
+            servers (int): The number of servers.
+            eps (float, default=1e-9): The tolerance of the numerical algorithms.
 
-        Returns
-        -------
-        None
-            Initializes the model object.
+        Notes
+        -----
+        If the parameters are infeasible, or the queue is unstable, an error is
+        printed and every metric returns NaN.
         """
 
         self.feasibleParam = True
@@ -73,18 +72,13 @@ class model:
             else:
                 self.feasibleParam = False
 
-    def initialize(self):
+    def initialize(self) -> None:
         """
-        Initialize internal structures and precompute matrices.
+        Generates the sub-matrices, solves the boundary probabilities and precomputes
+        the arrival-phase probabilities.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        None
-            Sets up state space, matrices, and boundary probabilities.
+        Returns:
+            None
         """
 
         # create matrices
@@ -100,18 +94,12 @@ class model:
         self.__storeAllExitPhase()
         self.__storeAllProbPhasei()
 
-    def meanQueueLength(self):
+    def meanQueueLength(self) -> float:
         """
-        Returns the mean number of customers that are waiting.
+        Returns the mean number of customers waiting in the queue.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Mean queue length or NaN if parameters are infeasible.
+        Returns:
+            float: The mean queue length, or NaN if the model is infeasible.
         """
         if self.feasibleParam:
             l = len(self.ls.stateSpace)
@@ -127,18 +115,12 @@ class model:
         else:
             return float("nan")
 
-    def meanWaitingTime(self):
+    def meanWaitingTime(self) -> float:
         """
-        Returns the mean waiting time as observed by the customers.
+        Returns the mean waiting time of the customers.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Mean waiting time or NaN if parameters are infeasible.
+        Returns:
+            float: The mean waiting time, or NaN if the model is infeasible.
         """
         if self.feasibleParam:
             meanWait = self.meanQueueLength() * self.queue.meanInterArrivalTime()
@@ -146,18 +128,12 @@ class model:
         else:
             return float("nan")
 
-    def meanOccupancy(self):
+    def meanOccupancy(self) -> float:
         """
         Returns the mean number of customers in the system.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Mean system occupancy or NaN if parameters are infeasible.
+        Returns:
+            float: The mean occupancy, or NaN if the model is infeasible.
         """
         if self.feasibleParam:
             meanOcc = self.meanQueueLength() + (
@@ -167,18 +143,13 @@ class model:
         else:
             return float("nan")
 
-    def meanResponse(self):
+    def meanResponse(self) -> float:
         """
-        Returns the mean response time.
+        Returns the mean response time, i.e. the mean time a customer spends in the
+        system.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        float
-            Mean response time or NaN if parameters are infeasible.
+        Returns:
+            float: The mean response time, or NaN if the model is infeasible.
         """
         if self.feasibleParam:
             resp = self.meanOccupancy() * self.queue.meanInterArrivalTime()
@@ -186,19 +157,17 @@ class model:
         else:
             return float("nan")
 
-    def probWait(self, type="actual"):
+    def probWait(self, type: str = "actual") -> float:
         """
         Returns the probability of waiting.
 
-        Parameters
-        ----------
-        type : list
-            Type of observation ("actual" or "virtual").
+        Args:
+            type (str, default="actual"): "actual" for the probability observed by
+                arriving customers, or "virtual" for that observed by Poisson
+                arrivals.
 
-        Returns
-        -------
-        float
-            Probability of waiting or NaN if parameters are infeasible.
+        Returns:
+            float: The probability of waiting, or NaN if the model is infeasible.
         """
         if self.feasibleParam:
             if type == "actual":  # observed by the customers
@@ -215,19 +184,18 @@ class model:
         else:
             return float("nan")
 
-    def probEmpty(self, type="actual"):
+    def probEmpty(self, type: str = "actual") -> float:
         """
         Returns the probability that the system is empty.
 
-        Parameters
-        ----------
-        type : list
-            Type of observation ("actual" or "virtual").
+        Args:
+            type (str, default="actual"): "actual" for the probability observed by
+                arriving customers, or "virtual" for that observed by Poisson
+                arrivals.
 
-        Returns
-        -------
-        float
-            Probability that the system is empty or NaN if infeasible.
+        Returns:
+            float: The probability that the system is empty, or NaN if the model is
+                infeasible.
         """
         if self.feasibleParam:
             if type == "actual":  # observed by the customers
@@ -239,21 +207,18 @@ class model:
         else:
             return float("nan")
 
-    def waitDist(self, t, type="actual"):
+    def waitDist(self, t: float, type: str = "actual") -> float:
         """
-        Returns the probability of waiting longer than t units of time.
+        Returns the probability of waiting longer than t units of time, P(W>t).
 
-        Parameters
-        ----------
-        t : list
-            Time threshold.
-        type : list
-            Type of observation ("actual" or "virtual").
+        Args:
+            t (float): The time.
+            type (str, default="actual"): "actual" for the waiting time of arriving
+                customers, or "virtual" for that of Poisson arrivals.
 
-        Returns
-        -------
-        float
-            Probability of waiting longer than t or NaN if infeasible.
+        Returns:
+            float: The probability of waiting longer than t, or NaN if the model is
+                infeasible.
         """
         if self.feasibleParam:
             if type == "actual":
@@ -263,21 +228,19 @@ class model:
         else:
             return float("nan")
 
-    def probK(self, k, type="actual"):
+    def probK(self, k: int, type: str = "actual") -> float:
         """
         Returns the probability of observing k customers in the system.
 
-        Parameters
-        ----------
-        k : list
-            Number of customers.
-        type : list
-            Type of observation ("actual" or "virtual").
+        Args:
+            k (int): The number of customers.
+            type (str, default="actual"): "actual" for the probability observed by
+                arriving customers, or "virtual" for that observed by Poisson
+                arrivals.
 
-        Returns
-        -------
-        float
-            Probability of k customers or NaN if infeasible.
+        Returns:
+            float: The probability of k customers, or NaN if the model is
+                infeasible.
         """
         if self.feasibleParam:
             if type == "actual":  # observed by the customers
@@ -287,64 +250,50 @@ class model:
         else:
             return float("nan")
 
-    def __probKArrivals(self, k):
+    def __probKArrivals(self, k: int) -> float:
         """
-        Returns the probability that an *arriving customer* observes
-        k customers in the system.
+        Returns the probability that an arriving customer finds k customers in the
+        system.
 
-        Parameters
-        ----------
-        k : list
-            Number of customers in the system.
+        Args:
+            k (int): The number of customers.
 
-        Returns
-        -------
-        float
-            Probability that an arriving customer observes k customers.
+        Returns:
+            float: The probability of finding k customers.
         """
         pr = 0
         for i in range(self.queue.nPhasesArrival()):
             pr += self.__probKPhase(k, i) * self.allExitPhase[0, i]
         return pr
 
-    def __probServiceStateArrivals(self, k, j):
+    def __probServiceStateArrivals(self, k: int, j: int) -> float:
         """
-        Returns the probability that an *arriving customer* observes
-        level k and local service-state j.
+        Returns the probability that an arriving customer finds k customers in the
+        system and the servers in service state j.
 
-        Parameters
-        ----------
-        k : list
-            Level in the system.
-        j : list
-            Service-state index.
+        Args:
+            k (int): The number of customers.
+            j (int): The service state.
 
-        Returns
-        -------
-        float
-            Probability of observing level k and service-state j.
+        Returns:
+            float: The probability of finding level k and service state j.
         """
         pr = 0
         for i in range(self.queue.nPhasesArrival()):
             pr += self.__probServiceStatePhase(k, i, j) * self.allExitPhase[0, i]
         return pr
 
-    def __probKPhase(self, k, i):
+    def __probKPhase(self, k: int, i: int) -> float:
         """
-        Returns the conditional probability that the process is in level k
-        given that it is in phase i of the arrival process.
+        Returns the probability that the process is in level k, given that the arrival
+        process is in phase i.
 
-        Parameters
-        ----------
-        k : list
-            Level in the system.
-        i : list
-            Arrival phase index.
+        Args:
+            k (int): The level.
+            i (int): The arrival phase.
 
-        Returns
-        -------
-        float
-            Conditional probability of being in level k given phase i.
+        Returns:
+            float: The conditional probability of level k.
         """
         # returns the conditional probability that
         # the process is in level k when the process
@@ -357,24 +306,18 @@ class model:
         numer = np.matmul(self.localStateDist(k), lk)
         return numer / self.__probPhase(i)
 
-    def __probServiceStatePhase(self, k, i, j):
+    def __probServiceStatePhase(self, k: int, i: int, j: int) -> float:
         """
-        Returns the conditional probability that the process is in level k
-        and service-state j given that it is in phase i of the arrival process.
+        Returns the probability that the process is in level k and service state j,
+        given that the arrival process is in phase i.
 
-        Parameters
-        ----------
-        k : list
-            Level in the system.
-        i : list
-            Arrival phase index.
-        j : list
-            Service-state index.
+        Args:
+            k (int): The level.
+            i (int): The arrival phase.
+            j (int): The service state.
 
-        Returns
-        -------
-        float
-            Conditional probability of level k and service-state j given phase i.
+        Returns:
+            float: The conditional probability of level k and service state j.
         """
         # returns the conditional probability that
         # the process is in level k and service in
@@ -388,26 +331,27 @@ class model:
         numer = np.matmul(self.localStateDist(k), lk)
         return numer / self.allProbPhasei[0, i]
 
-    def __vectorProbServiceStatePhase(self, i, nSerStates, state, locStateDist):
+    def __vectorProbServiceStatePhase(
+        self,
+        i: int,
+        nSerStates: int,
+        state: list,
+        locStateDist: np.array,
+    ) -> np.array:
         """
-        Returns a vector of conditional probabilities for each service-state,
-        given that the process is in phase i of the arrival process.
+        Returns the probability of each service state of a level, given that the
+        arrival process is in phase i.
 
-        Parameters
-        ----------
-        i : list
-            Arrival phase index.
-        nSerStates : list
-            Number of service states.
-        state : list
-            Local state space.
-        locStateDist : list
-            Local state distribution.
+        Args:
+            i (int): The arrival phase.
+            nSerStates (int): The number of service states.
+            state (list): The local state space of the level.
+            locStateDist (np.array): The local state distribution of the level (row
+                vector).
 
-        Returns
-        -------
-        list
-            Vector of conditional probabilities for each service-state.
+        Returns:
+            np.array: The conditional probability of each service state (row
+                vector).
         """
         # returns a vector of conditional probabilities
         # for each local 'service-state' evaluating if the
@@ -422,38 +366,29 @@ class model:
             prvec[0, j] = numer.item() / self.allProbPhasei[0, i]
         return prvec
 
-    def __nServiceStates(self, k):
+    def __nServiceStates(self, k: int) -> int:
         """
-        Returns the number of service-states on level k.
+        Returns the number of service states in level k.
 
-        Parameters
-        ----------
-        k : list
-            Level in the system.
+        Args:
+            k (int): The level.
 
-        Returns
-        -------
-        int
-            Number of service-states at level k.
+        Returns:
+            int: The number of service states.
         """
         s = self.localState(k)
         ids = [m for m, sublist in enumerate(s) if sublist[1] == 0]
         return len(ids)
 
-    def __probPhase(self, i):
+    def __probPhase(self, i: int) -> float:
         """
-        Returns the unconditional probability that the arrival process
-        is in phase i.
+        Returns the probability that the arrival process is in phase i.
 
-        Parameters
-        ----------
-        i : list
-            Arrival phase index.
+        Args:
+            i (int): The arrival phase.
 
-        Returns
-        -------
-        float
-            Probability that the arrival process is in phase i.
+        Returns:
+            float: The probability of arrival phase i.
         """
 
         # calculate inhomogeneous part of state space
@@ -486,35 +421,27 @@ class model:
         )
         return pk.item()
 
-    def __probPhaseExit(self, i):
+    def __probPhaseExit(self, i: int) -> float:
         """
-        Returns the conditional probability of exiting given that the
-        arrival process is currently in phase i.
+        Returns the probability that the arrival process exits (i.e. an arrival
+        occurs) at the next jump out of phase i.
 
-        Parameters
-        ----------
-        i : list
-            Arrival phase index.
+        Args:
+            i (int): The arrival phase.
 
-        Returns
-        -------
-        float
-            Conditional exit probability from phase i.
+        Returns:
+            float: The exit probability.
         """
         return self.queue.arrivalExitRates[i, 0] / -self.queue.arrivalGenerator[i, i]
 
-    def __storeAllExitPhase(self):
+    def __storeAllExitPhase(self) -> None:
         """
-        Computes and stores the distribution of phases from which arrivals exit.
+        Computes the distribution of the phase from which an inter-arrival time ends,
+        i.e. the probability that an arrival occurs from each arrival phase, and
+        stores it in the attribute allExitPhase (row vector).
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        None
-            Updates self.allExitPhase with exit phase probabilities.
+        Returns:
+            None
         """
         # returns the distribution (as a column vector)
         # of phases that the arrival exits from.
@@ -538,36 +465,28 @@ class model:
             self.allExitPhase += np.matmul(y, pmat2)
             y = np.matmul(y, pmat)
 
-    def __storeAllProbPhasei(self):
+    def __storeAllProbPhasei(self) -> None:
         """
-        Computes and stores the unconditional probabilities for all arrival phases.
+        Computes the probability of each arrival phase and stores it in the attribute
+        allProbPhasei.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        None
-            Updates self.allProbPhasei with phase probabilities.
+        Returns:
+            None
         """
         self.allProbPhasei = np.zeros((1, self.queue.nPhasesArrival()))
         for i in range(self.queue.nPhasesArrival()):
             self.allProbPhasei[0, i] = self.__probPhase(i)
 
-    def localStateDist(self, k):
+    def localStateDist(self, k: int) -> np.array:
         """
-        Returns the local state distribution of level k.
+        Returns the local state distribution of level k, i.e. the probability of each
+        state in the level.
 
-        Parameters
-        ----------
-        k : list
-            Level in the system.
+        Args:
+            k (int): The level, i.e. the number of customers in the system.
 
-        Returns
-        -------
-        list
-            Local state distribution at level k.
+        Returns:
+            np.array: The local state distribution (row vector).
         """
 
         if k >= self.queue.servers:
@@ -597,38 +516,34 @@ class model:
             print("Error: Level i cannot be a negative number.")
         return xk
 
-    def localState(self, k):
+    def localState(self, k: int) -> list:
         """
-        Returns the definition of the local state space of level k.
+        Returns the local state space of level k. Each state is a list [s, i], where
+        s holds the number of busy servers in each service phase and i is the
+        arrival phase.
 
-        Parameters
-        ----------
-        k : list
-            Level in the system.
+        Args:
+            k (int): The level, i.e. the number of customers in the system.
 
-        Returns
-        -------
-        list
-            Local state space at level k.
+        Returns:
+            list: The states of the level.
         """
 
         ls = LocalStateSpace(self.queue)
         ls.generateStateSpace(k)
         return ls.stateSpace
 
-    def __solveBoundary(self, method="gauss"):
+    def __solveBoundary(self, method: str = "gauss") -> None:
         """
-        Solves for the boundary probabilities using the specified method.
+        Solves the boundary probabilities and stores them, normalized, in the
+        attribute boundaryProb.
 
-        Parameters
-        ----------
-        method : list
-            Solution method ("gauss" or "power").
+        Args:
+            method (str, default="gauss"): The solution method, "gauss" (Gaussian
+                elimination) or "power" (the power method).
 
-        Returns
-        -------
-        None
-            Updates self.boundaryProb with normalized probabilities.
+        Returns:
+            None
         """
 
         boundaryMat = self.__createBoundaryMatrix()
@@ -655,18 +570,14 @@ class model:
         )
         self.boundaryProb = (1 / scaler) * x
 
-    def __createBoundaryMatrix(self):
+    def __createBoundaryMatrix(self) -> np.array:
         """
-        Creates the boundary matrix for the QBD process.
+        Returns the generator of the boundary part of the QBD process, i.e. the
+        levels from zero to the number of servers, with the levels above folded in
+        through Neuts' matrix.
 
-        Parameters
-        ----------
-        None
-
-        Returns
-        -------
-        list
-            Boundary matrix.
+        Returns:
+            np.array: The boundary generator (matrix).
         """
 
         self.subMats.createNeutsMatrix(self.eps, method="logred")
@@ -723,19 +634,16 @@ class model:
 
         return boundMat
 
-    def __powerMethod(self, Q):
+    def __powerMethod(self, Q: np.array) -> np.array:
         """
-        Derives a numerical solution to the stationary distribution using the power method.
+        Returns the stationary distribution of a generator, computed by the power
+        method.
 
-        Parameters
-        ----------
-        Q : list
-            Generator matrix.
+        Args:
+            Q (np.array): The generator (matrix).
 
-        Returns
-        -------
-        list
-            Stationary distribution vector.
+        Returns:
+            np.array: The stationary distribution (column vector).
         """
 
         # create the P matrix
@@ -763,20 +671,16 @@ class model:
 
         return pi_new
 
-    def __gaussianElim(self, Q):
+    def __gaussianElim(self, Q: np.array) -> np.array:
         """
-        Derives the exact solution to the stationary distribution
-        using Gaussian elimination.
+        Returns the stationary distribution of a generator, computed by Gaussian
+        elimination.
 
-        Parameters
-        ----------
-        Q : list
-            Generator matrix.
+        Args:
+            Q (np.array): The generator (matrix).
 
-        Returns
-        -------
-        list
-            Stationary distribution vector.
+        Returns:
+            np.array: The stationary distribution (column vector).
         """
 
         A = np.transpose(Q)
@@ -804,20 +708,16 @@ class model:
 
         return pi
 
-    def __actualWaitDist(self, t):
+    def __actualWaitDist(self, t: float) -> float:
         """
-        Returns the probability that an arriving customer waits longer
-        than t units of time (actual observation).
+        Returns the probability that an arriving customer waits longer than t units
+        of time.
 
-        Parameters
-        ----------
-        t : list
-            Time threshold.
+        Args:
+            t (float): The time.
 
-        Returns
-        -------
-        float
-            Probability of waiting longer than t.
+        Returns:
+            float: The probability of waiting longer than t.
         """
 
         # fundamental parameters
@@ -890,20 +790,16 @@ class model:
         uni = BlockUniformization(bMat, lMat)
         return uni.run(y, t)
 
-    def __virtualWaitDist(self, t):
+    def __virtualWaitDist(self, t: float) -> float:
         """
-        Returns the probability that a virtual (Poisson) arrival waits
-        longer than t units of time.
+        Returns the probability that a Poisson arrival waits longer than t units of
+        time.
 
-        Parameters
-        ----------
-        t : list
-            Time threshold.
+        Args:
+            t (float): The time.
 
-        Returns
-        -------
-        float
-            Probability of waiting longer than t.
+        Returns:
+            float: The probability of waiting longer than t.
         """
 
         # fundamental parameters
@@ -976,19 +872,15 @@ class model:
         uni = BlockUniformization(bMat, lMat)
         return uni.run(y, t)
 
-    def __fixVector(self, vec):
+    def __fixVector(self, vec: np.array) -> np.array:
         """
-        Checks and converts the input vector to a numpy row vector.
+        Converts an input vector to a NumPy row vector.
 
-        Parameters
-        ----------
-        vec : list
-            Input vector.
+        Args:
+            vec (np.array): The vector, as a list of floats or a NumPy array/matrix.
 
-        Returns
-        -------
-        list
-            Converted numpy row vector or NaN if infeasible.
+        Returns:
+            np.array: The row vector, or NaN if the input is infeasible.
         """
         if isinstance(vec, np.ndarray) and vec.ndim == 1:
             return np.matrix(vec)
@@ -1002,19 +894,15 @@ class model:
             print("Error: Infeasible input vector")
             return float("nan")
 
-    def __fixMatrix(self, mat):
+    def __fixMatrix(self, mat: np.array) -> np.array:
         """
-        Checks and converts the input matrix to a numpy matrix.
+        Converts an input matrix to a NumPy matrix.
 
-        Parameters
-        ----------
-        mat : list
-            Input matrix.
+        Args:
+            mat (np.array): The matrix, as a list of lists or a NumPy array/matrix.
 
-        Returns
-        -------
-        list
-            Converted numpy matrix or NaN if infeasible.
+        Returns:
+            np.array: The matrix, or NaN if the input is infeasible.
         """
         if isinstance(mat, np.ndarray) and mat.ndim == 2:
             return np.matrix(mat)
@@ -1032,19 +920,16 @@ class model:
             print("Error: Infeasible input matrix")
             return float("nan")
 
-    def __fixScalar(self, n):
+    def __fixScalar(self, n: int) -> int:
         """
-        Checks the input scalar and ensures it is a positive integer.
+        Checks that an input scalar is a positive integer. A float is converted to
+        an integer with a warning.
 
-        Parameters
-        ----------
-        n : list
-            Input scalar.
+        Args:
+            n (int): The scalar.
 
-        Returns
-        -------
-        int
-            Validated scalar or NaN if infeasible.
+        Returns:
+            int: The scalar, or NaN if the input is infeasible.
         """
         if isinstance(n, float):
             n = int(n)
@@ -1057,21 +942,17 @@ class model:
             return float("nan")
         return n
 
-    def feasibleParameters(self, dist, gen):
+    def feasibleParameters(self, dist: np.array, gen: np.array) -> bool:
         """
-        Checks the feasibility of the initial distribution and generator matrix.
+        Checks that an initial distribution and a phase-type generator define a
+        feasible phase-type distribution.
 
-        Parameters
-        ----------
-        dist : list
-            Initial distribution.
-        gen : list
-            Generator matrix.
+        Args:
+            dist (np.array): The initial distribution (row vector).
+            gen (np.array): The phase-type generator (matrix).
 
-        Returns
-        -------
-        bool
-            True if parameters are feasible, False otherwise.
+        Returns:
+            bool: True if feasible; otherwise False.
         """
         if np.any(np.isnan(dist)) or np.any(np.isnan(gen)):
             return False
