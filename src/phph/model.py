@@ -952,7 +952,7 @@ class model:
                 for j in range(nSerStates):
                     lk = np.zeros((len(state), 1))
                     lk[ids[j], 0] = 1
-                    pr[0, j] += np.matmul(locStateDist, lk)
+                    pr[0, j] += np.matmul(locStateDist, lk).item()
             cm += np.sum(pr)
 
         y = np.zeros((1, (ct - self.queue.servers + 1) * nSerStates))
@@ -968,7 +968,7 @@ class model:
                 for j in range(nSerStates):
                     lk = np.zeros((len(state), 1))
                     lk[ids[j], 0] = 1
-                    pr[0, j] += np.matmul(locStateDist, lk)
+                    pr[0, j] += np.matmul(locStateDist, lk).item()
             y[0, z : z + nSerStates] = pr
             z += nSerStates
 
