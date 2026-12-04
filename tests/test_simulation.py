@@ -4,6 +4,7 @@
 In this program, we evaluate ten PH/PH/C queues and validate the output by comparing it
 with a simulation of the same queues. Means and probabilities are compared using t-intervals,
 and the distributions of the waiting time and the number of customers using chi-square tests.
+The three methods of waitDist must also agree.
 """
 
 #--------------------------------
@@ -58,6 +59,11 @@ maxBins = 15
 
 #Tolerance for comparisons that are exact in theory
 tol = 1e-12
+
+#Largest difference allowed between the methods of waitDist (brute and ramaswami
+#leave out probability below a tenth of the model's eps of 1e-9)
+waitMethods = ("asmussen", "ramaswami", "brute")
+methodTol = 1e-8
 
 #--------------------------------
 #   PH/PH/C QUEUES
@@ -383,6 +389,19 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
 
     #Waiting time distributions
     conditionalMean = theory["meanWaitingTime"] / theory["probWait actual"]
+
+    #The methods of waitDist must agree at the bin edges
+    points = np.concatenate(([0.0], waitBinEdges * conditionalMean))
+    for waitType in ("actual", "virtual"):
+        values = {}
+        for method in waitMethods:
+            values[method] = np.array([metric(case, label, "waitDist(%g, type='%s', method='%s')" % (point, waitType, method), mdl.waitDist, point, type=waitType, method=method) for point in points])
+        for method in waitMethods[1:]:
+            difference = np.max(np.abs(values[method] - values[waitMethods[0]]))
+            if not difference <= methodTol:
+                sys.exit("Validation test failed. Queue %d (%s): waitDist %s differs by %.3g between methods '%s' and '%s'." % (case, label, waitType, difference, waitMethods[0], method))
+
+    #Chi-square tests of the waiting time distributions (default method)
     for waitType, sample in (("actual", wait), ("virtual", hWait)):
         try:
             bins = waitBins(mdl, waitType, conditionalMean)

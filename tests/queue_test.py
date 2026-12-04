@@ -11,8 +11,10 @@ corresponding M/M/C queue.
 #--------------------------------
 
 import os
+import io
 import math
 import sys
+import contextlib
 import numpy as np
 
 #Load phph from the src-folder so the test can be run without installing
@@ -104,24 +106,41 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 #Expected waiting time, E[W], difference
 diffExpected = abs(mdl.meanWaitingTime()-meanWaitingTimeMMC(3,1,servers))
 print(diffExpected)
-#1.068590e-15
 
 #Expected number of customers in system, E[C], difference
 diffOccupancy = abs(mdl.meanOccupancy()-meanOccupancyMMC(3,1,servers))
 print(diffOccupancy)
-#8.881784e-16
 
 #Probability that the system is empty, P(C=0), difference
 diffProbEmpty = abs(mdl.probEmpty()-probEmptyMMC(3,1,servers))
 print(diffProbEmpty)
-#4.254318e-11
+
+#Parameters of the waiting time distribution before waitDist has derived them,
+#which must give a warning and no parameters (the warning is captured, not printed)
+output = io.StringIO()
+with contextlib.redirect_stdout(output):
+    parametersBefore = mdl.waitDistParameters()
+missingWarning = parametersBefore is not None or not output.getvalue().startswith("Warning")
 
 #Probability of waiting longer than t=1 time units, P(W>t), difference
 diffWait = abs(mdl.waitDist(1)-waitDistMMC(3,1,servers,1))
 print(diffWait)
-#1.118148e-10
 
-if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0:
+#P(W>t) difference for each method of waitDist and both types (the actual
+#and virtual waiting times are equal when the arrivals are Poisson), largest
+diffWaitMethods = []
+for method in ("asmussen","ramaswami","brute"):
+    for waitType in ("actual","virtual"):
+        diffWaitMethods.append(abs(mdl.waitDist(1,type=waitType,method=method)-waitDistMMC(3,1,servers,1)))
+print(max(diffWaitMethods))
+
+#Parameters of the waiting time distribution, P(W>0) and E[W] difference, largest
+initDist, phGen = mdl.waitDistParameters()
+diffParameters = max(abs(np.sum(initDist)-waitDistMMC(3,1,servers,0)),
+                     abs(-np.sum(np.matmul(initDist,np.linalg.inv(phGen)))-meanWaitingTimeMMC(3,1,servers)))
+print(diffParameters)
+
+if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or missingWarning:
     sys.exit("Validation test failed. The metrics could not be replicated.")
 else:
     print("queue_test passed!")

@@ -1,5 +1,7 @@
 import math
 import numpy as np
+import phasedist as ph
+from scipy.stats import poisson
 from phph.Queue import Queue
 from phph.LocalStateSpace import LocalStateSpace
 from phph.SubMatrices import SubMatrices
@@ -93,6 +95,9 @@ class model:
         # precalculations
         self.__storeAllExitPhase()
         self.__storeAllProbPhasei()
+        # waiting time distributions, derived when first needed
+        self.waitPH = None
+        self.uniformizationTerms = {}
 
     def meanQueueLength(self) -> float:
         """
@@ -207,7 +212,9 @@ class model:
         else:
             return float("nan")
 
-    def waitDist(self, t: float, type: str = "actual") -> float:
+    def waitDist(
+        self, t: float, type: str = "actual", method: str = "asmussen"
+    ) -> float:
         """
         Returns the probability of waiting longer than t units of time, P(W>t).
 
@@ -215,16 +222,60 @@ class model:
             t (float): The time.
             type (str, default="actual"): "actual" for the waiting time of arriving
                 customers, or "virtual" for that of Poisson arrivals.
+            method (str, default="asmussen"): The algorithm. "asmussen" evaluates the
+                phase-type distribution of the waiting time, which is derived the
+                first time it is needed and then reused. The parameters can then be
+                returned with waitDistParameters.
+                "ramaswami" evaluates the waiting time by uniformization, with the
+                coefficients of the series derived the first time they are needed
+                and then reused. "brute" builds the QBD observed by the waiting
+                customers and adds levels until the probability left out is below
+                a tenth of eps; it is kept mainly for research purposes.
 
         Returns:
             float: The probability of waiting longer than t, or NaN if the model is
                 infeasible.
         """
         if self.feasibleParam:
-            if type == "actual":
-                return self.__actualWaitDist(t)
-            elif type == "virtual":
-                return self.__virtualWaitDist(t)
+            if method == "asmussen" and type in ("actual", "virtual"):
+                return 1 - self.__waitDistPH(type).getcumprob(t)
+            elif method == "ramaswami" and type in ("actual", "virtual"):
+                return self.__ramaswamiWaitDist(t, type)
+            elif method == "brute":
+                if type == "actual":
+                    return self.__actualWaitDist(t)
+                elif type == "virtual":
+                    return self.__virtualWaitDist(t)
+        else:
+            return float("nan")
+
+    def waitDistParameters(self, type: str = "actual") -> tuple:
+        """
+        Returns the parameters of the phase-type distribution of the waiting time,
+        derived with Asmussen's method. The parameters are derived, for both types,
+        the first time waitDist is called with method="asmussen", so call waitDist
+        first. The waiting time is zero with probability one minus the sum of the
+        initial distribution, i.e. the initial distribution sums to the probability
+        of waiting.
+
+        Args:
+            type (str, default="actual"): "actual" for the waiting time of arriving
+                customers, or "virtual" for that of Poisson arrivals.
+
+        Returns:
+            tuple: The initial distribution (np.array) and the phase-type generator
+                (np.array). None, with a printed warning, if the parameters have not
+                been derived yet, or NaN if the model is infeasible.
+        """
+        if self.feasibleParam:
+            if self.waitPH is None:
+                print(
+                    "Warning: The parameters of the waiting time distribution have not been derived yet. Call waitDist with method='asmussen' first."
+                )
+                return None
+            if type in ("actual", "virtual"):
+                waitPH = self.waitPH[type]
+                return waitPH.getinitdist(), waitPH.getphasegen()
         else:
             return float("nan")
 
@@ -934,6 +985,196 @@ class model:
         # employ uniformization
         uni = BlockUniformization(bMat, lMat)
         return uni.run(y, t)
+
+    def __allBusyMatrices(self) -> tuple:
+        """
+        Returns the matrices of the service process while all servers are busy, as
+        a function of the service state (the number of busy servers in each service
+        phase) alone. The first holds the phase changes, with all outflow on the
+        diagonal (including service completions). The second holds the completions
+        followed by the next customer in the queue starting service. Their sum is a
+        generator.
+
+        Returns:
+            tuple: The phase-change matrix (np.array) and the completion matrix
+                (np.array).
+        """
+
+        # the homogeneous blocks are A1 = T (x) I + I (x) Sc and A2 = I (x) Ac, with
+        # the arrival phase as the outer index
+        nSerStates = self.ls.serviceSpaceSize(self.queue.servers)
+        Sc = self.subMats.localMat[
+            0:nSerStates, 0:nSerStates
+        ] - self.queue.arrivalGenerator[0, 0] * np.identity(nSerStates)
+        Ac = self.subMats.backwardMat[0:nSerStates, 0:nSerStates]
+        return Sc, Ac
+
+    def __levelSumDist(self) -> np.array:
+        """
+        Returns the sum of the local state distributions of the levels from the
+        number of servers and up, i.e. x_c (I-R)^-1.
+
+        Returns:
+            np.array: The summed distribution (row vector).
+        """
+
+        l = len(self.ls.stateSpace)
+        xc = self.boundaryProb[
+            0, (self.boundaryProb.shape[1] - l) : self.boundaryProb.shape[1]
+        ]
+        return np.transpose(
+            np.linalg.solve(
+                np.transpose(np.subtract(np.identity(l), self.subMats.neutsMat)),
+                np.transpose(xc),
+            )
+        )
+
+    def __waitDistPH(self, type: str) -> ph.dist:
+        """
+        Returns the phase-type distribution of the waiting time. The distributions
+        of both types are derived with Asmussen's method the first time this method
+        is called, and are stored in the attribute waitPH.
+
+        In all-busy time, let a be the distribution of the service state, pB the
+        probability that all servers are busy, and T the matrix that solves
+        T = Sc + H(T) Ac, where H(T) is the integral of exp(Tu) with respect to the
+        inter-arrival time distribution. H(T) is derived from the QBD as
+        (alpha (x) I)(-U)^-1 (t (x) I), where U = A1 + R A2. Then the actual waiting
+        time is zero with probability 1-pB(a phi)/lambda, where phi = (T-Sc)e, and
+        otherwise phase-type with initial distribution r_i = a_i phi_i / (a phi) and
+        generator diag(a)^-1 T' diag(a) (time reversal). The virtual waiting time is
+        phase-type with initial distribution pB a and generator T. This last result
+        is not stated in the references. It follows from the same argument: in
+        all-busy time, the virtual waiting time has the same distribution as the
+        time in system of the most recent customer to enter service. It agrees with
+        the uniformization method to about 1e-11.
+
+        Args:
+            type (str): "actual" for the waiting time of arriving customers, or
+                "virtual" for that of Poisson arrivals.
+
+        Returns:
+            ph.dist: The distribution of the waiting time. Its initial distribution
+                sums to the probability of waiting.
+
+        References:
+            Asmussen, S., & O'Cinneide, C. A. (1998). Representations for
+            matrix-geometric and matrix-exponential steady-state distributions with
+            applications to many-server queues. Stochastic Models, 14(1-2),
+            369-387.
+
+            Asmussen, S., & Moller, J. R. (2001). Calculation of the steady state
+            waiting time distribution in GI/PH/c and MAP/PH/c queues. Queueing
+            Systems, 37, 9-29.
+
+            Sengupta, B. (1989). Markov processes whose steady state distribution is
+            matrix-exponential with an application to the GI/PH/1 queue. Advances in
+            Applied Probability, 21, 159-180.
+        """
+
+        if self.waitPH is None:
+            Sc, Ac = self.__allBusyMatrices()
+            nSerStates = Sc.shape[0]
+            identS = np.identity(nSerStates)
+            alpha = np.asarray(self.queue.arrivalInitDistribution, dtype=float)
+            exitRates = np.asarray(self.queue.arrivalExitRates, dtype=float)
+
+            # Sengupta's matrix T = Sc + H(T) Ac, with H(T) taken from the QBD
+            hMat = np.matmul(
+                np.kron(alpha, identS),
+                np.linalg.solve(
+                    -self.subMats.createCornerMatrix(), np.kron(exitRates, identS)
+                ),
+            )
+            T = Sc + np.matmul(hMat, Ac)
+
+            # the service state in all-busy time
+            v = np.matmul(
+                self.__levelSumDist(),
+                np.kron(np.ones((self.queue.nPhasesArrival(), 1)), identS),
+            ).ravel()
+            pB = np.sum(v)
+            a = v / pB
+
+            # the actual waiting time, by time reversal on the service states in use
+            phi = np.matmul(T - Sc, np.ones(nSerStates))
+            arrivalRate = 1 / self.queue.meanInterArrivalTime()
+            pWait = pB * np.dot(a, phi) / arrivalRate
+            keep = a > 0
+            aKeep = a[keep]
+            r = aKeep * phi[keep] / np.dot(aKeep, phi[keep])
+            G = np.linalg.solve(
+                np.diag(aKeep),
+                np.matmul(np.transpose(T[np.ix_(keep, keep)]), np.diag(aKeep)),
+            )
+
+            self.waitPH = {
+                "actual": ph.dist(initdist=(pWait * r)[np.newaxis, :], phgen=G),
+                "virtual": ph.dist(initdist=(pB * a)[np.newaxis, :], phgen=T),
+            }
+        return self.waitPH[type]
+
+    def __ramaswamiWaitDist(self, t: float, type: str) -> float:
+        """
+        Returns the probability of waiting longer than t units of time, evaluated by
+        uniformization of the service process while all servers are busy:
+
+            P(W>t) = sum_n d_n exp(-theta t) (theta t)^n / n!,
+
+        where d_n = x_c (I-R)^-1 H_n e, H_0 = F, H_{n+1} = H_n P + R H_n P0,
+        P = I + Sc/theta and P0 = Ac/theta. F weights the arrival phases by their
+        exit rates divided by the arrival rate ("actual") or by one ("virtual").
+        The coefficients d_n do not depend on t. They are derived, until d_n is
+        below a tenth of eps, the first time this method is called with a given
+        type, and are stored in the attribute uniformizationTerms.
+
+        Args:
+            t (float): The time.
+            type (str): "actual" for the waiting time of arriving customers, or
+                "virtual" for that of Poisson arrivals.
+
+        Returns:
+            float: The probability of waiting longer than t.
+
+        References:
+            Ramaswami, V., & Lucantoni, D. M. (1985). Algorithms for the
+            multi-server queue with phase type service. Stochastic Models, 1(3),
+            393-417.
+        """
+
+        if type not in self.uniformizationTerms:
+            Sc, Ac = self.__allBusyMatrices()
+            nSerStates = Sc.shape[0]
+            identS = np.identity(nSerStates)
+            R = self.subMats.neutsMat
+
+            # the uniformized all-busy service process
+            theta = np.max(-np.diag(Sc))
+            P = identS + Sc / theta
+            P0 = Ac / theta
+
+            # weights of the arrival phases
+            if type == "actual":
+                weights = (
+                    np.asarray(self.queue.arrivalExitRates, dtype=float)
+                    * self.queue.meanInterArrivalTime()
+                )
+            elif type == "virtual":
+                weights = np.ones((self.queue.nPhasesArrival(), 1))
+            H = np.kron(weights, identS)
+
+            left = self.__levelSumDist()
+            e = np.ones(nSerStates)
+            d = [np.matmul(np.matmul(left, H), e).item()]
+            while d[-1] > 0.1 * self.eps:
+                H = np.matmul(H, P) + np.matmul(np.matmul(R, H), P0)
+                d.append(np.matmul(np.matmul(left, H), e).item())
+            self.uniformizationTerms[type] = (theta, np.array(d))
+
+        theta, d = self.uniformizationTerms[type]
+        if t == 0:
+            return d[0]
+        return np.sum(d * poisson.pmf(np.arange(d.size), theta * t))
 
     def __fixVector(self, vec: np.array) -> np.array:
         """
