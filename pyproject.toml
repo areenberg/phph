@@ -7,7 +7,8 @@ name = "phph"
 version = "0.1.1"
 dependencies = [
   "numpy>=2.4.1",
-  "scipy>=1.17.0"
+  "scipy>=1.17.0",
+  "phasedist>=0.3.0"
 ]
 authors = [
   { name="Anders Reenberg Andersen", email="andersra@live.dk" },

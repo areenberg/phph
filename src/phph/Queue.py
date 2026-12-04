@@ -1,11 +1,13 @@
-import math
 import numpy as np
+import phasedist as ph
 
 
 class Queue:
     """
     The fundamental characteristics of the queue: the phase-type distributions
-    of the inter-arrival and service times, and the number of servers.
+    of the inter-arrival and service times, and the number of servers. The two
+    distributions are stored as phasedist distributions in the attributes
+    arrivalDist and serviceDist.
     """
 
     def __init__(
@@ -39,11 +41,17 @@ class Queue:
         # Parameters for the arrival process
         self.arrivalInitDistribution = arrivalInitDistribution
         self.arrivalGenerator = arrivalGenerator
-        self.arrivalExitRates = -np.sum(arrivalGenerator, axis=1)
+        self.arrivalDist = ph.dist(
+            initdist=arrivalInitDistribution, phgen=arrivalGenerator
+        )
+        self.arrivalExitRates = np.reshape(self.arrivalDist.getexitrates(), (-1, 1))
         # Parameters for the service process
         self.serviceInitDistribution = serviceInitDistribution
         self.serviceGenerator = serviceGenerator
-        self.serviceExitRates = -np.sum(serviceGenerator, axis=1)
+        self.serviceDist = ph.dist(
+            initdist=serviceInitDistribution, phgen=serviceGenerator
+        )
+        self.serviceExitRates = np.reshape(self.serviceDist.getexitrates(), (-1, 1))
         # number of servers
         self.servers = servers
         # check parameters
@@ -97,10 +105,7 @@ class Queue:
         Returns:
             float: The mean inter-arrival time.
         """
-        y = -np.matmul(
-            self.arrivalInitDistribution, np.linalg.inv(self.arrivalGenerator)
-        ).sum()
-        return y
+        return self.arrivalDist.getmean()
 
     def varianceInterArrivalTime(self) -> float:
         """
@@ -109,18 +114,7 @@ class Queue:
         Returns:
             float: The variance of the inter-arrival time.
         """
-        y = 2 * (
-            np.matmul(
-                self.arrivalInitDistribution,
-                np.linalg.matrix_power(self.arrivalGenerator, -2),
-            ).sum()
-        ) - math.pow(
-            np.matmul(
-                self.arrivalInitDistribution, np.linalg.inv(self.arrivalGenerator)
-            ).sum(),
-            2,
-        )
-        return y
+        return self.arrivalDist.getvar()
 
     def meanInterServiceTime(self) -> float:
         """
@@ -129,10 +123,7 @@ class Queue:
         Returns:
             float: The mean service time.
         """
-        y = -np.matmul(
-            self.serviceInitDistribution, np.linalg.inv(self.serviceGenerator)
-        ).sum()
-        return y
+        return self.serviceDist.getmean()
 
     def varianceInterServiceTime(self) -> float:
         """
@@ -141,15 +132,4 @@ class Queue:
         Returns:
             float: The variance of the service time.
         """
-        y = 2 * (
-            np.matmul(
-                self.serviceInitDistribution,
-                np.linalg.matrix_power(self.serviceGenerator, -2),
-            ).sum()
-        ) - math.pow(
-            np.matmul(
-                self.serviceInitDistribution, np.linalg.inv(self.serviceGenerator)
-            ).sum(),
-            2,
-        )
-        return y
+        return self.serviceDist.getvar()

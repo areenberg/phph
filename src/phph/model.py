@@ -432,7 +432,9 @@ class model:
         Returns:
             float: The exit probability.
         """
-        return self.queue.arrivalExitRates[i, 0] / -self.queue.arrivalGenerator[i, i]
+        # the exit vector of the embedded Markov chain
+        exitProb = self.queue.arrivalDist.getembeddedchain()[2]
+        return exitProb[i]
 
     def __storeAllExitPhase(self) -> None:
         """
@@ -443,27 +445,9 @@ class model:
         Returns:
             None
         """
-        # returns the distribution (as a column vector)
-        # of phases that the arrival exits from.
-        # Thus, each element in the distribution reflects
-        # the conditional probability that an arrival
-        # exited through phase i.
 
-        # create the embedded Markov chain of the PH generator
-        diag = abs(np.diag(self.queue.arrivalGenerator))
-        pmat = self.queue.arrivalGenerator / diag[:, np.newaxis]
-        pmat = pmat + np.identity(self.queue.nPhasesArrival())
-        # create a diagonal matrix of exit probabilities
-        evec = 1 - np.sum(pmat, axis=1)
-        pmat2 = np.zeros((self.queue.nPhasesArrival(), self.queue.nPhasesArrival()))
-        np.fill_diagonal(pmat2, evec)
-
-        # evaluate (y,allExitPhase) = (y,allExitPhase)*[P,Pdiag] until initial distribution (y) is zero
-        y = np.copy(self.queue.arrivalInitDistribution)
-        self.allExitPhase = np.zeros((1, y.shape[1]))
-        while np.sum(y) > self.eps:
-            self.allExitPhase += np.matmul(y, pmat2)
-            y = np.matmul(y, pmat)
+        # the expected time spent in each phase times its exit rate, in closed form
+        self.allExitPhase = np.reshape(self.queue.arrivalDist.getexitprob(), (1, -1))
 
     def __storeAllProbPhasei(self) -> None:
         """
@@ -824,10 +808,11 @@ class model:
         bMat = subMats_s.backwardMat
         nSerStates = lMat.shape[0]
 
-        # compute initial distribution
+        # compute initial distribution, adding levels until the probability left
+        # out is below a tenth of eps
         cm = 0
         ct = self.queue.servers - 1
-        while (pw - cm) > self.eps:
+        while (pw - cm) > 0.1 * self.eps:
             ct += 1
             locStateDist = np.matmul(
                 xc,
@@ -907,10 +892,11 @@ class model:
         bMat = subMats_s.backwardMat
         nSerStates = lMat.shape[0]
 
-        # compute initial distribution
+        # compute initial distribution, adding levels until the probability left
+        # out is below a tenth of eps
         cm = 0
         ct = self.queue.servers - 1
-        while (pw - cm) > self.eps:
+        while (pw - cm) > 0.1 * self.eps:
             ct += 1
             locStateDist = np.matmul(
                 xc,
