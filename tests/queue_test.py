@@ -132,7 +132,7 @@ diffWaitMethods = []
 for method in ("asmussen","ramaswami","brute"):
     for waitType in ("actual","virtual"):
         diffWaitMethods.append(abs(mdl.waitDist(1,type=waitType,method=method)-waitDistMMC(3,1,servers,1)))
-print(max(diffWaitMethods))
+print(np.max(diffWaitMethods))
 
 #Parameters of the waiting time distribution, P(W>0) and E[W] difference, largest
 initDist, phGen = mdl.waitDistParameters()
@@ -140,7 +140,33 @@ diffParameters = max(abs(np.sum(initDist)-waitDistMMC(3,1,servers,0)),
                      abs(-np.sum(np.matmul(initDist,np.linalg.inv(phGen)))-meanWaitingTimeMMC(3,1,servers)))
 print(diffParameters)
 
-if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or missingWarning:
+#E[W], E[C], P(C=0) and P(W>t), largest difference for each combination of the methods
+#deriving Neuts' matrix and the boundary probabilities
+diffSolvers = []
+for neutsMethod in ("logred","stewart"):
+    for boundaryMethod in ("rk","gauss"):
+        mdlSolver = phph.model(arrivalInitDistribution,arrivalGenerator,
+                               serviceInitDistribution,serviceGenerator,
+                               servers,neutsMethod=neutsMethod,boundaryMethod=boundaryMethod)
+        diffSolvers.append(abs(mdlSolver.meanWaitingTime()-meanWaitingTimeMMC(3,1,servers)))
+        diffSolvers.append(abs(mdlSolver.meanOccupancy()-meanOccupancyMMC(3,1,servers)))
+        diffSolvers.append(abs(mdlSolver.probEmpty()-probEmptyMMC(3,1,servers)))
+        diffSolvers.append(abs(mdlSolver.waitDist(1)-waitDistMMC(3,1,servers,1)))
+print(np.max(diffSolvers))
+
+#Unknown methods must give an error and an infeasible model (the errors are
+#captured, not printed)
+missingError = False
+for methods in ({"neutsMethod":"unknown"},{"boundaryMethod":"unknown"}):
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        mdlUnknown = phph.model(arrivalInitDistribution,arrivalGenerator,
+                                serviceInitDistribution,serviceGenerator,
+                                servers,**methods)
+    if mdlUnknown.feasibleParam or not output.getvalue().startswith("Error"):
+        missingError = True
+
+if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or missingWarning or missingError:
     sys.exit("Validation test failed. The metrics could not be replicated.")
 else:
     print("queue_test passed!")

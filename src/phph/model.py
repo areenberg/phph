@@ -23,6 +23,8 @@ class model:
         serviceGenerator: np.array,
         servers: int,
         eps: float = 1e-9,
+        neutsMethod: str = "logred",
+        boundaryMethod: str = "rk",
     ) -> None:
         """
         Initializes the model and solves the QBD process.
@@ -39,6 +41,12 @@ class model:
                 distribution (matrix). A list of lists or NumPy array/matrix.
             servers (int): The number of servers.
             eps (float, default=1e-9): The tolerance of the numerical algorithms.
+            neutsMethod (str, default="logred"): The algorithm deriving Neuts'
+                matrix R, "logred" (logarithmic reduction) or "stewart" (successive
+                substitution).
+            boundaryMethod (str, default="rk"): The algorithm deriving the boundary
+                probabilities, "rk" (the level-dependent matrices R_k) or "gauss"
+                (Gaussian elimination of the generator of the boundary levels).
 
         Notes
         -----
@@ -48,6 +56,8 @@ class model:
 
         self.feasibleParam = True
         self.eps = eps
+        self.neutsMethod = neutsMethod
+        self.boundaryMethod = boundaryMethod
         arrivalInitDistribution = self.__fixVector(arrivalInitDistribution)
         serviceInitDistribution = self.__fixVector(serviceInitDistribution)
         arrivalGenerator = self.__fixMatrix(arrivalGenerator)
@@ -59,6 +69,13 @@ class model:
             or not self.feasibleParameters(arrivalInitDistribution, arrivalGenerator)
             or not self.feasibleParameters(serviceInitDistribution, serviceGenerator)
         ):
+            self.feasibleParam = False
+
+        if neutsMethod not in ("logred", "stewart"):
+            print("Error: neutsMethod must be 'logred' or 'stewart'.")
+            self.feasibleParam = False
+        if boundaryMethod not in ("rk", "gauss"):
+            print("Error: boundaryMethod must be 'rk' or 'gauss'.")
             self.feasibleParam = False
 
         if self.feasibleParam:
@@ -90,11 +107,16 @@ class model:
         self.subMats.createForwardMatrix(self.ls)
         self.subMats.createBackwardMatrix(self.ls)
         self.subMats.createLocalMatrix(self.ls)
-        # solve the boundary probabilities
-        self.__solveBoundaryRk()
+        # derive Neuts' matrix of the homogeneous part
+        self.subMats.createNeutsMatrix(self.eps, method=self.neutsMethod)
         if not self.subMats.neutsConverged:
             self.feasibleParam = False
             return
+        # solve the boundary probabilities
+        if self.boundaryMethod == "rk":
+            self.__solveBoundaryRk()
+        elif self.boundaryMethod == "gauss":
+            self.__solveBoundary(method="gauss")
         # precalculations
         self.__storeAllExitPhase()
         self.__storeAllProbPhasei()
@@ -583,8 +605,8 @@ class model:
         level k, and the recursion starts from the corner matrix at level c (the
         local matrix of level c with the levels above folded in through Neuts'
         matrix R). Then x_{k+1} = x_k R_k. Using this method, neither the generator
-        of the boundary part nor Gaussian elimination is needed. Also derives Neuts'
-        matrix and stores it in the variable neutsMat of subMats.
+        of the boundary part nor Gaussian elimination is needed. Assumes Neuts'
+        matrix has been derived.
 
         Returns:
             None
@@ -596,11 +618,6 @@ class model:
         """
 
         c = self.queue.servers
-
-        # derive Neuts' matrix of the homogeneous part
-        self.subMats.createNeutsMatrix(self.eps, method="logred")
-        if not self.subMats.neutsConverged:
-            return
 
         # forward, backward and local matrices of the inhomogeneous part
         forwardMats = []
@@ -650,8 +667,9 @@ class model:
 
     def __solveBoundary(self, method: str = "gauss") -> None:
         """
-        Solves the boundary probabilities and stores them, normalized, in the
-        attribute boundaryProb.
+        Solves the boundary probabilities from the generator of the boundary levels
+        and stores them, normalized, in the attribute boundaryProb. Assumes Neuts'
+        matrix has been derived.
 
         Args:
             method (str, default="gauss"): The solution method, "gauss" (Gaussian
@@ -689,13 +707,11 @@ class model:
         """
         Returns the generator of the boundary part of the QBD process, i.e. the
         levels from zero to the number of servers, with the levels above folded in
-        through Neuts' matrix.
+        through Neuts' matrix. Assumes Neuts' matrix has been derived.
 
         Returns:
             np.array: The boundary generator (matrix).
         """
-
-        self.subMats.createNeutsMatrix(self.eps, method="logred")
 
         templs = LocalStateSpace(self.queue)
         dim = 0

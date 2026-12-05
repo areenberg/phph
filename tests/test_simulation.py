@@ -4,7 +4,8 @@
 In this program, we evaluate ten PH/PH/C queues and validate the output by comparing it
 with a simulation of the same queues. Means and probabilities are compared using t-intervals,
 and the distributions of the waiting time and the number of customers using chi-square tests.
-The three methods of waitDist must also agree.
+The three methods of waitDist must also agree, and so must the methods deriving Neuts' matrix and
+the boundary probabilities.
 """
 
 #--------------------------------
@@ -64,6 +65,14 @@ tol = 1e-12
 #leave out probability below a tenth of the model's eps of 1e-9)
 waitMethods = ("asmussen", "ramaswami", "brute")
 methodTol = 1e-8
+
+#Combinations of the methods deriving Neuts' matrix and the boundary probabilities,
+#compared with the default (logred, rk), and the largest relative difference allowed.
+#stewart stops when the residual A0 + R A1 + R^2 A2 is below the model's eps, which
+#leaves a larger error in Neuts' matrix than logred (largest difference measured
+#1.4e-8; 4e-10 for gauss)
+solverMethods = (("logred", "gauss"), ("stewart", "rk"), ("stewart", "gauss"))
+solverTol = 1e-7
 
 #--------------------------------
 #   PH/PH/C QUEUES
@@ -331,6 +340,19 @@ def metric(case, label, name, function, *args, **kwargs):
         sys.exit("Validation test failed. Queue %d (%s): %s returned %r." % (case, label, name, value))
     return value
 
+def solverMetrics(case, label, mdl, points):
+    #the means, the probabilities, waitDist at the points and probK up to twice the
+    #number of servers, compared between the methods deriving Neuts' matrix and the
+    #boundary probabilities
+    values = [metric(case, label, name, getattr(mdl, name)) for name in means]
+    for name in ("probWait", "probEmpty"):
+        for kind in ("actual", "virtual"):
+            values.append(metric(case, label, "%s(type='%s')" % (name, kind), getattr(mdl, name), type=kind))
+    for kind in ("actual", "virtual"):
+        values += [metric(case, label, "waitDist(%g, type='%s')" % (point, kind), mdl.waitDist, point, type=kind) for point in points]
+        values += [metric(case, label, "probK(%d, type='%s')" % (k, kind), mdl.probK, k, type=kind) for k in range(2 * mdl.queue.servers)]
+    return np.array(values)
+
 #--------------------------------
 #   VALIDATION
 #--------------------------------
@@ -400,6 +422,17 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
             difference = np.max(np.abs(values[method] - values[waitMethods[0]]))
             if not difference <= methodTol:
                 sys.exit("Validation test failed. Queue %d (%s): waitDist %s differs by %.3g between methods '%s' and '%s'." % (case, label, waitType, difference, waitMethods[0], method))
+
+    #The methods deriving Neuts' matrix and the boundary probabilities must agree
+    #with the default
+    defaultValues = solverMetrics(case, label, mdl, points)
+    for neutsMethod, boundaryMethod in solverMethods:
+        mdlSolver = phph.model(arrInit, arrGen, serInit, serGen, servers, neutsMethod=neutsMethod, boundaryMethod=boundaryMethod)
+        if not mdlSolver.feasibleParam:
+            sys.exit("Validation test failed. Queue %d (%s) was found infeasible by phph with neutsMethod='%s' and boundaryMethod='%s'." % (case, label, neutsMethod, boundaryMethod))
+        difference = np.max(np.abs(solverMetrics(case, label, mdlSolver, points) - defaultValues) / defaultValues)
+        if not difference <= solverTol:
+            sys.exit("Validation test failed. Queue %d (%s): the metrics differ by %.3g (relative) between the default methods and neutsMethod='%s', boundaryMethod='%s'." % (case, label, difference, neutsMethod, boundaryMethod))
 
     #Chi-square tests of the waiting time distributions (default method)
     for waitType, sample in (("actual", wait), ("virtual", hWait)):

@@ -47,7 +47,7 @@ class SubMatrices:
         """
         Derives Neuts' matrix R using logarithmic reduction and stores it in the
         attribute neutsMat. Based on an implementation in Matlab by B. F. Nielsen.
-        
+
         Args:
             eps (float): The convergence tolerance.
             maxIter (int, default=100): The maximum number of iterations.
@@ -98,13 +98,16 @@ class SubMatrices:
         Umat = np.add(self.localMat, np.matmul(self.forwardMat, Gmat))
         self.neutsMat = np.matmul(self.forwardMat, np.linalg.inv(-Umat))
 
-    def stewart(self, eps: float) -> None:
+    def stewart(self, eps: float, maxIter: int = 100000) -> None:
         """
         Derives Neuts' matrix R by successive substitution and stores it in the
-        variable neutsMat.
+        variable neutsMat. The iterations stop when the residual A0 + R A1 + R^2 A2
+        is below eps, where A0, A1 and A2 are the forward, local and backward
+        matrices.
 
         Args:
             eps (float): The convergence tolerance.
+            maxIter (int, default=100000): The maximum number of iterations.
 
         Returns:
             None
@@ -119,15 +122,32 @@ class SubMatrices:
 
         l = self.forwardMat.shape[0]
         self.neutsMat = np.zeros((l, l))
-        Rbis = np.subtract(-V, np.matmul(np.matmul(self.neutsMat, self.neutsMat), W))
+        squareMat = np.zeros((l, l))
 
-        while np.linalg.norm(np.subtract(self.neutsMat, Rbis), 1) > eps:
-            self.neutsMat = np.copy(Rbis)
-            Rbis = np.subtract(
-                -V, np.matmul(np.matmul(self.neutsMat, self.neutsMat), W)
+        # the residual at R = 0 is A0
+        tol = np.linalg.norm(self.forwardMat, 1)
+        nIter = 0
+        while tol > eps and nIter < maxIter:
+            nIter += 1
+            # R = -V - R^2 W
+            self.neutsMat = np.subtract(-V, np.matmul(squareMat, W))
+            squareMat = np.matmul(self.neutsMat, self.neutsMat)
+            # residual A0 + R A1 + R^2 A2
+            residual = (
+                self.forwardMat
+                + np.matmul(self.neutsMat, self.localMat)
+                + np.matmul(squareMat, self.backwardMat)
             )
-        self.neutsMat = np.copy(Rbis)
-        self.neutsConverged = True
+            tol = np.linalg.norm(residual, 1)
+        # check convergence (a NaN tolerance also counts as not converged)
+        self.neutsConverged = bool(tol <= eps)
+        if not self.neutsConverged:
+            print(
+                "Error: Successive substitution did not converge within",
+                maxIter,
+                "iterations.",
+            )
+            self.neutsMat = np.full((l, l), np.nan)
 
     def createFundamentalMatrices(self) -> None:
         """
