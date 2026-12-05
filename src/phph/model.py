@@ -127,56 +127,112 @@ class model:
         self.waitPH = None
         self.uniformizationTerms = {}
 
-    def meanQueueLength(self) -> float:
+    def meanQueueLength(self, type: str = "actual") -> float:
         """
         Returns the mean number of customers waiting in the queue.
 
+        Args:
+            type (str, default="actual"): "actual" for the queue length observed by
+                arriving customers, or "virtual" for that observed by Poisson
+                arrivals, i.e. the time average.
+
         Returns:
             float: The mean queue length.
-        """
-        l = len(self.ls.stateSpace)
-        meanQueue = np.sum(
-            np.matmul(
-                self.localStateDist(self.queue.servers + 1),
-                np.linalg.matrix_power(
-                    np.subtract(np.identity(l), self.subMats.neutsMat), -2
-                ),
-            )
-        )
-        return meanQueue
 
-    def meanWaitingTime(self) -> float:
+        Raises:
+            ValueError: If type is unknown.
         """
-        Returns the mean waiting time of the customers.
+        self.__checkType(type)
+        # sum_k (k-c) x_k over the levels k > c, i.e. x_{c+1} (I-R)^-2
+        l = len(self.ls.stateSpace)
+        levelSum = np.matmul(
+            self.localStateDist(self.queue.servers + 1),
+            np.linalg.matrix_power(
+                np.subtract(np.identity(l), self.subMats.neutsMat), -2
+            ),
+        )
+        if type == "actual":  # observed by the customers
+            return float(np.sum(self.__exitRateWeighted(levelSum)) / self.arrivalRate)
+        else:  # observed by Poisson arrivals
+            return np.sum(levelSum)
+
+    def meanWaitingTime(self, type: str = "actual") -> float:
+        """
+        Returns the mean waiting time.
+
+        Args:
+            type (str, default="actual"): "actual" for the waiting time of arriving
+                customers, or "virtual" for that of Poisson arrivals.
 
         Returns:
             float: The mean waiting time.
-        """
-        meanWait = self.meanQueueLength() * self.queue.meanInterArrivalTime()
-        return meanWait
 
-    def meanOccupancy(self) -> float:
+        Raises:
+            ValueError: If type is unknown.
+        """
+        self.__checkType(type)
+        if type == "actual":  # Little's law
+            meanWait = (
+                self.meanQueueLength(type="virtual") * self.queue.meanInterArrivalTime()
+            )
+            return meanWait
+        else:  # the mean of the phase-type distribution of the waiting time
+            return float(self.__waitDistPH("virtual").getmean())
+
+    def meanOccupancy(self, type: str = "actual") -> float:
         """
         Returns the mean number of customers in the system.
 
+        Args:
+            type (str, default="actual"): "actual" for the occupancy observed by
+                arriving customers, or "virtual" for that observed by Poisson
+                arrivals, i.e. the time average.
+
         Returns:
             float: The mean occupancy.
-        """
-        meanOcc = self.meanQueueLength() + (
-            self.queue.meanInterServiceTime() / self.queue.meanInterArrivalTime()
-        )
-        return meanOcc
 
-    def meanResponse(self) -> float:
+        Raises:
+            ValueError: If type is unknown.
+        """
+        self.__checkType(type)
+        if type == "actual":  # observed by the customers
+            # the customers in service, plus the mean queue length
+            c = self.queue.servers
+            inService = (
+                sum(k * self.probK(k) for k in range(1, c)) + c * self.probWait()
+            )
+            return inService + self.meanQueueLength(type="actual")
+        else:  # observed by Poisson arrivals, by Little's law for the servers
+            meanOcc = self.meanQueueLength(type="virtual") + (
+                self.queue.meanInterServiceTime() / self.queue.meanInterArrivalTime()
+            )
+            return meanOcc
+
+    def meanResponse(self, type: str = "actual") -> float:
         """
         Returns the mean response time, i.e. the mean time a customer spends in the
         system.
 
+        Args:
+            type (str, default="actual"): "actual" for the response time of
+                arriving customers, or "virtual" for that of Poisson arrivals.
+
         Returns:
             float: The mean response time.
+
+        Raises:
+            ValueError: If type is unknown.
         """
-        resp = self.meanOccupancy() * self.queue.meanInterArrivalTime()
-        return resp
+        self.__checkType(type)
+        if type == "actual":  # Little's law
+            resp = (
+                self.meanOccupancy(type="virtual") * self.queue.meanInterArrivalTime()
+            )
+            return resp
+        else:  # the waiting time plus a service time
+            return (
+                self.meanWaitingTime(type="virtual") + self.queue.meanInterServiceTime()
+            )
 
     def probWait(self, type: str = "actual") -> float:
         """
@@ -653,8 +709,8 @@ class model:
         Returns the stationary distribution of a generator, computed by the power
         method on the uniformized chain, starting from the uniform distribution.
         The iterations stop when the change in the distribution (the sum of the
-        absolute changes) is below eps, and so is the distance to the limit,
-        estimated from the rate at which the changes shrink.
+        absolute changes) is below a tenth of eps, and so is the distance to the
+        limit, estimated from the rate at which the changes shrink.
 
         Args:
             Q (np.array): The generator (matrix).
@@ -681,7 +737,7 @@ class model:
         diff = np.inf
         dist = np.inf
         nIter = 0
-        while not (diff <= self.eps and dist <= self.eps):
+        while not (diff <= 0.1 * self.eps and dist <= 0.1 * self.eps):
             nIter += 1
             if nIter > maxIter:
                 raise RuntimeError(
@@ -958,11 +1014,16 @@ class model:
         time is zero with probability 1-pB(a phi)/lambda, where phi = (T-Sc)e, and
         otherwise phase-type with initial distribution r_i = a_i phi_i / (a phi) and
         generator diag(a)^-1 T' diag(a) (time reversal). The virtual waiting time is
-        phase-type with initial distribution pB a and generator T. This last result
+        matrix-exponential with initial vector pB a and matrix T. This last result
         is not stated in the references. It follows from the same argument: in
         all-busy time, the virtual waiting time has the same distribution as the
         time in system of the most recent customer to enter service. It agrees with
-        the uniformization method to about 1e-11.
+        the uniformization method to about 1e-11. T can have rows that sum to more
+        than zero, so it is not always a phase-type generator, but the time reversal
+        gives the same distribution: the virtual waiting time is phase-type with
+        initial distribution pB a and generator diag(a)^-1 T' diag(a). Both
+        distributions leave out the service states whose probability a is zero up
+        to rounding (below 1e-12 times the largest).
 
         Args:
             type (str): "actual" for the waiting time of arriving customers, or
@@ -1014,7 +1075,7 @@ class model:
             # the actual waiting time, by time reversal on the service states in use
             phi = np.matmul(T - Sc, np.ones(nSerStates))
             pWait = pB * np.dot(a, phi) / self.arrivalRate
-            keep = a > 0
+            keep = a > 1e-12 * np.max(a)
             aKeep = a[keep]
             r = aKeep * phi[keep] / np.dot(aKeep, phi[keep])
             G = np.linalg.solve(
@@ -1024,7 +1085,7 @@ class model:
 
             self.waitPH = {
                 "actual": ph.dist(initdist=(pWait * r)[np.newaxis, :], phgen=G),
-                "virtual": ph.dist(initdist=(pB * a)[np.newaxis, :], phgen=T),
+                "virtual": ph.dist(initdist=(pB * aKeep)[np.newaxis, :], phgen=G),
             }
         return self.waitPH[type]
 

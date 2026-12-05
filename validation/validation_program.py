@@ -77,7 +77,7 @@ print(mdl.waitDist(7.0550),mdl.waitDist(4.1200),mdl.waitDist(2.8563))
 #Ramaswami & Lucantoni: NA
 
 #Expected number of customers in system, E[C] (continuous time)
-print(mdl.meanOccupancy())
+print(mdl.meanOccupancy(type="virtual"))
 #phph: 25.58827
 #de Smit: 25.588
 #Ramaswami & Lucantoni: NA
@@ -134,7 +134,7 @@ print(mdl.waitDist(7.4924),mdl.waitDist(4.4048),mdl.waitDist(3.0753))
 #Ramaswami & Lucantoni: NA
 
 #Expected number of customers in system, E[C] (continuous time)
-print(mdl.meanOccupancy())
+print(mdl.meanOccupancy(type="virtual"))
 #phph: 26.69956
 #de Smit: 26.700
 #Ramaswami & Lucantoni: NA
@@ -190,7 +190,7 @@ print(mdl.waitDist(8.2209),mdl.waitDist(4.8783),mdl.waitDist(3.4390))
 #Ramaswami & Lucantoni: NA
 
 #Expected number of customers in system, E[C] (continuous time)
-print(mdl.meanOccupancy())
+print(mdl.meanOccupancy(type="virtual"))
 #phph: 28.56718
 #de Smit: 28.567
 #Ramaswami & Lucantoni: NA
@@ -248,7 +248,7 @@ print(mdl.waitDist(13.7846),mdl.waitDist(8.4791),mdl.waitDist(6.1941))
 #Ramaswami & Lucantoni: NA
 
 #Expected number of customers in system, E[C] (continuous time)
-print(mdl.meanOccupancy())
+print(mdl.meanOccupancy(type="virtual"))
 #phph: 43.13353
 #de Smit: 43.133
 #Ramaswami & Lucantoni: NA

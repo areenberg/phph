@@ -22,21 +22,21 @@ servers = 5
 #ARRIVAL PARAMETERS
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[1,0]])
+arrivalInitDistribution = np.array([[1,0]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-12,12],
-                              [0,-12]])
+arrivalGenerator = np.array([[-12,12],
+                             [0,-12]])
 
 #SERVICE PARAMETERS
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(1/3),(1/2),(1/6)]])
+serviceInitDistribution = np.array([[(1/3),(1/2),(1/6)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-2,0,0],
-                              [0,-1,0],
-                              [0,0,-6]])
+serviceGenerator = np.array([[-2,0,0],
+                             [0,-1,0],
+                             [0,0,-6]])
 
 #CREATE THE MODEL
 
@@ -54,7 +54,7 @@ print(mdl.meanWaitingTime())
 
 #Expected number of customers in system, E[C]
 print(mdl.meanOccupancy())
-#6.896811
+#6.656040
 
 #Probability of waiting, P(W>0)
 print(mdl.probWait())

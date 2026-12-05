@@ -36,21 +36,21 @@ servers = 5
 #ARRIVAL PARAMETERS - Example of Erlang distribution
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[1,0]])
+arrivalInitDistribution = np.array([[1,0]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-12,12],
-                              [0,-12]])
+arrivalGenerator = np.array([[-12,12],
+                             [0,-12]])
 
 #SERVICE PARAMETERS - Example of hyper-exponential distribution
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(1/3),(1/2),(1/6)]])
+serviceInitDistribution = np.array([[(1/3),(1/2),(1/6)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-2,0,0],
-                              [0,-1,0],
-                              [0,0,-6]])
+serviceGenerator = np.array([[-2,0,0],
+                             [0,-1,0],
+                             [0,0,-6]])
 
 ```
 
@@ -71,7 +71,7 @@ print(mdl.meanWaitingTime())
 
 #Expected occupancy
 print(mdl.meanOccupancy())
-#6.896811
+#6.656040
 
 #Probability of waiting
 print(mdl.probWait())
@@ -92,24 +92,25 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
                  servers)
 ```
 
-* `arrivalInitDistribution` is a NumPy row vector defining the initial distribution of the PH distribution associated with **arrivals**.
-* `arrivalGenerator` is a NumPy matrix defining the PH generator of the distribution associated with **arrivals**.
-* `serviceInitDistribution` is a NumPy row vector defining the initial distribution of the PH distribution associated with **services**.
-* `serviceGenerator` is a NumPy matrix defining the PH generator of the distribution associated with **services**.
+* `arrivalInitDistribution` is a NumPy array (row vector) defining the initial distribution of the PH distribution associated with **arrivals**.
+* `arrivalGenerator` is a square NumPy array defining the PH generator of the distribution associated with **arrivals**.
+* `serviceInitDistribution` is a NumPy array (row vector) defining the initial distribution of the PH distribution associated with **services**.
+* `serviceGenerator` is a square NumPy array defining the PH generator of the distribution associated with **services**.
 * `servers` is a non-zero positive integer and defines the number of servers in the queueing system.
 
 ## Performance metrics
 
-* `mdl.meanWaitingTime()`. Returns the *actual* (i.e. observed by arriving customers) expected waiting time. 
-* `mdl.meanResponse()`. Returns the *actual* expected total time in the system.
+* `mdl.meanWaitingTime(type="actual")`. Returns the expected waiting time. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
+* `mdl.meanResponse(type="actual")`. Returns the expected total time in the system. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
 * `mdl.probWait(type="actual")`. Returns the probability of waiting. Choose between `"actual"` (default) and `"virtual"` using the argument `type`. 
 * `mdl.probEmpty(type="actual")`. Returns the probability that the system is empty. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
 * `mdl.probK(k,type="actual")`. Returns the probability of observing `k` customers in the system on arrival. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
 * `mdl.waitDist(t,type="actual")`. Returns the probability of waiting more than `t` time units. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
-* `mdl.meanQueueLength()`. Returns the expected length of the queue. 
-* `mdl.meanOccupancy()`. Returns the expected occupancy.
+* `mdl.meanQueueLength(type="actual")`. Returns the expected length of the queue. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
+* `mdl.meanOccupancy(type="actual")`. Returns the expected occupancy. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
 
 ## Other output
 
 * `mdl.localStateDist(k)`. Returns the local state distribution of level `k`.
 * `mdl.localState(k)`. Returns the definition of the local state space of level `k`.
+* `mdl.waitDistParameters(type="actual")`. Returns the parameters of the waiting time PH distribution. Note the initial distribution sums to the probability of waiting. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.

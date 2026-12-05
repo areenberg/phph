@@ -5,7 +5,8 @@ In this program, we evaluate ten PH/PH/C queues and validate the output by compa
 with a simulation of the same queues. Means and probabilities are compared using t-intervals,
 and the distributions of the waiting time and the number of customers using chi-square tests.
 The three methods of waitDist must also agree, and so must the methods deriving Neuts' matrix and
-the boundary probabilities.
+the boundary probabilities. The parameters of the waiting time distribution must define a phase-type
+distribution with the probability of waiting and the mean waiting time.
 """
 
 #--------------------------------
@@ -61,6 +62,11 @@ maxBins = 15
 #Tolerance for comparisons that are exact in theory
 tol = 1e-12
 
+#Largest relative difference allowed between the parameters of the waiting time
+#distribution and probWait and meanWaitingTime (largest measured 4.2e-10 for the sum
+#of the initial distribution and 5.5e-10 for the mean)
+parameterTol = 1e-8
+
 #Largest difference allowed between the methods of waitDist (brute and ramaswami
 #leave out probability below a tenth of the model's eps of 1e-9)
 waitMethods = ("asmussen", "ramaswami", "brute")
@@ -70,7 +76,7 @@ methodTol = 1e-8
 #compared with the default (logred, rk), and the largest relative difference allowed.
 #stewart stops when the residual A0 + R A1 + R^2 A2 is below the model's eps, which
 #leaves a larger error in Neuts' matrix than logred (largest difference measured
-#1.4e-8; 4e-10 for gauss and 3.6e-9 for power)
+#2.0e-8; 4.2e-10 for gauss and for power)
 solverMethods = (("logred", "gauss"), ("logred", "power"), ("stewart", "rk"), ("stewart", "gauss"))
 solverTol = 1e-7
 
@@ -124,7 +130,8 @@ queues = (
 )
 
 #Checks per queue
-means = ("meanWaitingTime", "meanResponse", "meanOccupancy", "meanQueueLength")
+means = ("meanWaitingTime actual", "meanWaitingTime virtual", "meanResponse actual", "meanResponse virtual",
+         "meanOccupancy actual", "meanOccupancy virtual", "meanQueueLength actual", "meanQueueLength virtual")
 probabilities = ("probWait actual", "probWait virtual", "probEmpty actual", "probEmpty virtual")
 distributions = ("waitDist actual", "waitDist virtual", "probK actual", "probK virtual")
 
@@ -344,7 +351,7 @@ def solverMetrics(case, label, mdl, points):
     #the means, the probabilities, waitDist at the points and probK up to twice the
     #number of servers, compared between the methods deriving Neuts' matrix and the
     #boundary probabilities
-    values = [metric(case, label, name, getattr(mdl, name)) for name in means]
+    values = [metric(case, label, "%s(type='%s')" % tuple(name.split()), getattr(mdl, name.split()[0]), type=name.split()[1]) for name in means]
     for name in ("probWait", "probEmpty"):
         for kind in ("actual", "virtual"):
             values.append(metric(case, label, "%s(type='%s')" % (name, kind), getattr(mdl, name), type=kind))
@@ -374,21 +381,35 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
     except Exception as error:
         sys.exit("Validation test failed. Queue %d (%s): phph.model raised %s: %s" % (case, label, type(error).__name__, error))
 
-    theory = {
-        "meanWaitingTime": metric(case, label, "meanWaitingTime", mdl.meanWaitingTime),
-        "meanResponse": metric(case, label, "meanResponse", mdl.meanResponse),
-        "meanOccupancy": metric(case, label, "meanOccupancy", mdl.meanOccupancy),
-        "meanQueueLength": metric(case, label, "meanQueueLength", mdl.meanQueueLength),
+    theory = {name: metric(case, label, "%s(type='%s')" % tuple(name.split()), getattr(mdl, name.split()[0]), type=name.split()[1]) for name in means}
+    theory.update({
         "probWait actual": metric(case, label, "probWait(type='actual')", mdl.probWait, type="actual"),
         "probWait virtual": metric(case, label, "probWait(type='virtual')", mdl.probWait, type="virtual"),
         "probEmpty actual": metric(case, label, "probEmpty(type='actual')", mdl.probEmpty, type="actual"),
         "probEmpty virtual": metric(case, label, "probEmpty(type='virtual')", mdl.probEmpty, type="virtual"),
-    }
+    })
 
     #The distribution observed by the customers must sum to one, P(K<C) + P(W>0) = 1
     total = sum(metric(case, label, "probK(%d, type='actual')" % k, mdl.probK, k, type="actual") for k in range(servers)) + theory["probWait actual"]
     if not abs(total - 1.0) <= tol:
         sys.exit("Validation test failed. Queue %d (%s): P(K<C) + P(W>0) observed by the customers is %.15g, not one." % (case, label, total))
+
+    #The parameters of the waiting time distribution must define a phase-type distribution
+    #whose initial distribution sums to probWait and whose mean is meanWaitingTime
+    for waitType in ("actual", "virtual"):
+        try:
+            initDist, phGen = mdl.waitDistParameters(type=waitType)
+        except Exception as error:
+            sys.exit("Validation test failed. Queue %d (%s): waitDistParameters(type='%s') raised %s: %s" % (case, label, waitType, type(error).__name__, error))
+        initDist = np.ravel(initDist)
+        if not isFeasible(initDist / np.sum(initDist), phGen):
+            sys.exit("Validation test failed. Queue %d (%s): waitDistParameters(type='%s') is not a phase-type distribution." % (case, label, waitType))
+        expected = theory["probWait %s" % waitType]
+        if not abs(np.sum(initDist) - expected) <= parameterTol * expected:
+            sys.exit("Validation test failed. Queue %d (%s): the initial distribution of waitDistParameters(type='%s') sums to %.15g, not probWait %.15g." % (case, label, waitType, np.sum(initDist), expected))
+        expected = theory["meanWaitingTime %s" % waitType]
+        if not abs(phMean(initDist, phGen) - expected) <= parameterTol * expected:
+            sys.exit("Validation test failed. Queue %d (%s): the mean of waitDistParameters(type='%s') is %.15g, not meanWaitingTime %.15g." % (case, label, waitType, phMean(initDist, phGen), expected))
 
     #Simulate the queue
     horizons = phMean(arrInit, arrGen) * nWarmup * np.linspace(horizonStart, horizonEnd, nHorizons)
@@ -398,12 +419,20 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
     if not windowOk or not horizonsOk or not coherent:
         sys.exit("Validation test failed. Queue %d (%s): the simulation is incoherent (window %s, horizons %s, waiting %s)." % (case, label, windowOk, horizonsOk, coherent))
 
+    #The response time of a Poisson arrival adds a service time to the virtual
+    #waiting time, drawn from a random number generator of its own
+    hService = phSample(serInit, serGen, nRuns * nHorizons, np.random.default_rng([seed, case, 1])).reshape(nRuns, nHorizons)
+
     #Means and probabilities: one value per run
     perRun = {
-        "meanWaitingTime": np.mean(wait, axis=1),
-        "meanResponse": np.mean(wait + service, axis=1),
-        "meanOccupancy": np.mean(hSeen, axis=1),
-        "meanQueueLength": np.mean(hQueue, axis=1),
+        "meanWaitingTime actual": np.mean(wait, axis=1),
+        "meanWaitingTime virtual": np.mean(hWait, axis=1),
+        "meanResponse actual": np.mean(wait + service, axis=1),
+        "meanResponse virtual": np.mean(hWait + hService, axis=1),
+        "meanOccupancy actual": np.mean(seen, axis=1),
+        "meanOccupancy virtual": np.mean(hSeen, axis=1),
+        "meanQueueLength actual": np.mean(np.maximum(seen - servers, 0), axis=1),
+        "meanQueueLength virtual": np.mean(hQueue, axis=1),
         "probWait actual": np.mean(wait > 0.0, axis=1),
         "probWait virtual": np.mean(hSeen >= servers, axis=1),
         "probEmpty actual": np.mean(seen == 0, axis=1),
@@ -416,7 +445,7 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
             sys.exit("Validation test failed. Queue %d (%s): %s is %.6g, outside the confidence interval (%.6g, %.6g)." % (case, label, name, theory[name], lower, upper))
 
     #Waiting time distributions
-    conditionalMean = theory["meanWaitingTime"] / theory["probWait actual"]
+    conditionalMean = theory["meanWaitingTime actual"] / theory["probWait actual"]
 
     #The methods of waitDist must agree at the bin edges
     points = np.concatenate(([0.0], waitBinEdges * conditionalMean))

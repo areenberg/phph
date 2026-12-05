@@ -115,6 +115,16 @@ print(diffOccupancy)
 diffProbEmpty = abs(mdl.probEmpty()-probEmptyMMC(3,1,servers))
 print(diffProbEmpty)
 
+#E[W], E[W]+E[S], E[C] and E[Q] difference for both types (observed by the
+#customers and by Poisson arrivals, equal when the arrivals are Poisson), largest
+diffMeanTypes = []
+for meanType in ("actual","virtual"):
+    diffMeanTypes.append(abs(mdl.meanWaitingTime(type=meanType)-meanWaitingTimeMMC(3,1,servers)))
+    diffMeanTypes.append(abs(mdl.meanResponse(type=meanType)-(meanWaitingTimeMMC(3,1,servers)+1)))
+    diffMeanTypes.append(abs(mdl.meanOccupancy(type=meanType)-meanOccupancyMMC(3,1,servers)))
+    diffMeanTypes.append(abs(mdl.meanQueueLength(type=meanType)-3*meanWaitingTimeMMC(3,1,servers)))
+print(np.max(diffMeanTypes))
+
 #Parameters of the waiting time distribution before waitDist has been called,
 #which waitDistParameters must derive itself, without printing anything
 output = io.StringIO()
@@ -301,6 +311,10 @@ errorCases = (
     (ValueError, lambda: mdlErrors.waitDist(float("nan"))),
     (TypeError, lambda: mdlErrors.waitDist("1")),
     (ValueError, lambda: mdlErrors.waitDistParameters(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanWaitingTime(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanResponse(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanOccupancy(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanQueueLength(type="unknown")),
     (ValueError, lambda: mdlErrors.probWait(type="unknown")),
     (ValueError, lambda: mdlErrors.probEmpty(type="unknown")),
     (ValueError, lambda: mdlErrors.probK(1,type="unknown")),
@@ -316,7 +330,7 @@ errorCases = (
 missingErrors = [k for k, (exception, function) in enumerate(errorCases) if not raisesError(exception,function)]
 print(missingErrors)
 
-if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffProbK),9)!=0.0 or np.round(np.max(diffUnvisited),9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or np.round(diffParameterOrder,9)!=0.0 or np.round(np.max(diffInputs),9)!=0.0 or not diffBruteEps<=1e-12 or missingParameters or wrongFeasible or missingErrors:
+if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffMeanTypes),9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffProbK),9)!=0.0 or np.round(np.max(diffUnvisited),9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or np.round(diffParameterOrder,9)!=0.0 or np.round(np.max(diffInputs),9)!=0.0 or not diffBruteEps<=1e-12 or missingParameters or wrongFeasible or missingErrors:
     sys.exit("Validation test failed. The metrics could not be replicated.")
 else:
     print("queue_test passed!")
