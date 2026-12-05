@@ -8,7 +8,9 @@ class SubMatrices:
     Derives the sub-matrices of the generator of the quasi-birth-death (QBD)
     process, for both the inhomogeneous part (levels below the number of servers)
     and the homogeneous part (levels from the number of servers and up), together
-    with Neuts' matrix R.
+    with Neuts' matrix R. The states of a level are ordered with the arrival phase
+    outermost, so every sub-matrix is built as Kronecker products of a matrix
+    acting on the arrival phase and a matrix acting on the service states.
     """
 
     def __init__(self, queue: Queue) -> None:
@@ -19,6 +21,8 @@ class SubMatrices:
             queue (Queue): The queue the sub-matrices belong to.
         """
         self.queue = queue
+        # the service states and their indices, by number of busy servers
+        self.serviceStates = {}
 
     def createNeutsMatrix(self, eps: float, method: str = "logred") -> None:
         """
@@ -131,7 +135,10 @@ class SubMatrices:
     def createForwardMatrix(self, ls: LocalStateSpace) -> None:
         """
         Derives the matrix of forward transitions (arrivals) in the homogeneous part
-        of the state space and stores it in the attribute forwardMat.
+        of the state space and stores it in the attribute forwardMat. An arrival
+        restarts the arrival process and joins the queue, so the service states are
+        unchanged: forwardMat = kron(t a, I), where a and t are the initial
+        distribution and exit rates of the inter-arrival time distribution.
 
         Args:
             ls (LocalStateSpace): The local state space of the homogeneous levels.
@@ -140,28 +147,17 @@ class SubMatrices:
             None
         """
 
-        l = len(ls.stateSpace)
-        d = (l, l)
-        self.forwardMat = np.zeros(d)
-
-        for sidx in range(l):
-            for jidx in range(l):
-                if sidx == jidx:
-                    self.forwardMat[sidx, jidx] = (
-                        self.queue.arrivalExitRates[ls.stateSpace[sidx][1], 0]
-                        * self.queue.arrivalInitDistribution[0, ls.stateSpace[sidx][1]]
-                    )
-                elif np.array_equal(ls.stateSpace[sidx][0], ls.stateSpace[jidx][0]):
-                    self.forwardMat[sidx, jidx] = (
-                        self.queue.arrivalExitRates[ls.stateSpace[sidx][1], 0]
-                        * self.queue.arrivalInitDistribution[0, ls.stateSpace[jidx][1]]
-                    )
+        n = ls.serviceSpaceSize(self.queue.servers)
+        self.forwardMat = np.kron(self.__arrivalRenewalMatrix(), np.identity(n))
 
     def createBackwardMatrix(self, ls: LocalStateSpace) -> None:
         """
         Derives the matrix of backward transitions (service completions) in the
         homogeneous part of the state space and stores it in the attribute
-        backwardMat.
+        backwardMat. A completion frees a server, which immediately starts serving
+        the first customer in the queue, so backwardMat = kron(I, D U), where D
+        holds the completions out of the service states with all servers busy and U
+        the service starts that make all servers busy again.
 
         Args:
             ls (LocalStateSpace): The local state space of the homogeneous levels.
@@ -170,29 +166,11 @@ class SubMatrices:
             None
         """
 
-        l = len(ls.stateSpace)
-        d = (l, l)
-        self.backwardMat = np.zeros(d)
-
-        for sidx in range(l):
-            for jidx in range(l):
-                sj = ls.serviceJumpOne(ls.stateSpace[sidx], ls.stateSpace[jidx])
-                if sidx == jidx:
-                    sp = ls.stateSpace[sidx][0]
-                    nz = np.nonzero(sp)[0]
-                    for i in nz:
-                        self.backwardMat[sidx, jidx] += (
-                            sp[i]
-                            * self.queue.serviceExitRates[i, 0]
-                            * self.queue.serviceInitDistribution[0, i]
-                        )
-                elif sj[0] != -1 and sj[1] != -1:
-                    sp = ls.stateSpace[sidx][0]
-                    self.backwardMat[sidx, jidx] = (
-                        sp[sj[0]]
-                        * self.queue.serviceExitRates[sj[0], 0]
-                        * self.queue.serviceInitDistribution[0, sj[1]]
-                    )
+        c = self.queue.servers
+        replaceMat = np.matmul(
+            self.__serviceEndMatrix(c), self.__serviceStartMatrix(c - 1)
+        )
+        self.backwardMat = np.kron(np.identity(self.queue.nPhasesArrival()), replaceMat)
 
     def createLocalMatrix(self, ls: LocalStateSpace) -> None:
         """
@@ -207,43 +185,17 @@ class SubMatrices:
             None
         """
 
-        l = len(ls.stateSpace)
-        d = (l, l)
-        self.localMat = np.zeros(d)
-
-        # off-diagonal changes
-        for sidx in range(l):
-            for jidx in range(l):
-                if sidx != jidx:
-                    if np.array_equal(
-                        ls.stateSpace[sidx][0], ls.stateSpace[jidx][0]
-                    ):  # arrival change
-                        aj = ls.arrivalJumpOne(ls.stateSpace[sidx], ls.stateSpace[jidx])
-                        self.localMat[sidx, jidx] = self.queue.arrivalGenerator[
-                            aj[0], aj[1]
-                        ]
-                    elif (
-                        ls.stateSpace[sidx][1] == ls.stateSpace[jidx][1]
-                    ):  # service change
-                        sj = ls.serviceJumpOne(ls.stateSpace[sidx], ls.stateSpace[jidx])
-                        if sj[0] != -1 and sj[1] != -1:  # feasible jump
-                            sp = ls.stateSpace[sidx][0]
-                            self.localMat[sidx, jidx] = (
-                                sp[sj[0]] * self.queue.serviceGenerator[sj[0], sj[1]]
-                            )
-        # diagonal changes
-        sm = (
-            np.sum(self.localMat, axis=1)
-            + np.sum(self.forwardMat, axis=1)
-            + np.sum(self.backwardMat, axis=1)
+        self.localMat = self.__localMatrix(
+            self.queue.servers, self.forwardMat, self.backwardMat
         )
-        for sidx in range(l):
-            self.localMat[sidx, sidx] = -sm[sidx]
 
     def createForwardInhomMatrix(self, i: int, j: int) -> np.array:
         """
         Returns the matrix of forward transitions from level i to level j in the
-        inhomogeneous part of the state space. Assumes i<j.
+        inhomogeneous part of the state space, kron(t a, U), where a and t are the
+        initial distribution and exit rates of the inter-arrival time distribution
+        and U holds the service starts of the arriving customer. Assumes j=i+1 and
+        i is less than the number of servers.
 
         Args:
             i (int): The level transitions start from.
@@ -252,35 +204,15 @@ class SubMatrices:
         Returns:
             np.array: The forward transition rates (matrix).
         """
-        ls_i = LocalStateSpace(self.queue)
-        ls_j = LocalStateSpace(self.queue)
-        ls_i.generateStateSpace(i)
-        ls_j.generateStateSpace(j)
 
-        l_i = len(ls_i.stateSpace)
-        l_j = len(ls_j.stateSpace)
-        d = (l_i, l_j)
-        mat = np.zeros(d)
-
-        for sidx in range(l_i):
-            for jidx in range(l_j):
-                ns = ls_i.serviceIncreaseOne(
-                    ls_i.stateSpace[sidx], ls_j.stateSpace[jidx]
-                )
-                if ns != -1:
-                    mat[sidx, jidx] = (
-                        self.queue.arrivalExitRates[ls_i.stateSpace[sidx][1], 0]
-                        * self.queue.arrivalInitDistribution[
-                            0, ls_j.stateSpace[jidx][1]
-                        ]
-                        * self.queue.serviceInitDistribution[0, ns]
-                    )
-        return mat
+        return np.kron(self.__arrivalRenewalMatrix(), self.__serviceStartMatrix(i))
 
     def createBackwardInhomMatrix(self, i: int, j: int) -> np.array:
         """
         Returns the matrix of backward transitions from level i to level j in the
-        inhomogeneous part of the state space. Assumes i>j.
+        inhomogeneous part of the state space, kron(I, D), where D holds the service
+        completions out of the service states of level i. Assumes j=i-1 and
+        0<i<=servers.
 
         Args:
             i (int): The level transitions start from.
@@ -290,23 +222,9 @@ class SubMatrices:
             np.array: The backward transition rates (matrix).
         """
 
-        ls_i = LocalStateSpace(self.queue)
-        ls_j = LocalStateSpace(self.queue)
-        ls_i.generateStateSpace(i)
-        ls_j.generateStateSpace(j)
-
-        l_i = len(ls_i.stateSpace)
-        l_j = len(ls_j.stateSpace)
-        d = (l_i, l_j)
-        mat = np.zeros(d)
-
-        for sidx in range(l_i):
-            for jidx in range(l_j):
-                ns = ls_i.serviceReduceOne(ls_i.stateSpace[sidx], ls_j.stateSpace[jidx])
-                if ns != -1:
-                    sp = ls_i.stateSpace[sidx][0]
-                    mat[sidx, jidx] = self.queue.serviceExitRates[ns, 0] * sp[ns]
-        return mat
+        return np.kron(
+            np.identity(self.queue.nPhasesArrival()), self.__serviceEndMatrix(i)
+        )
 
     def createLocalInhomMatrix(
         self,
@@ -328,44 +246,7 @@ class SubMatrices:
             np.array: The local transition rates (matrix).
         """
 
-        ls_i = LocalStateSpace(self.queue)
-        ls_i.generateStateSpace(i)
-
-        l = len(ls_i.stateSpace)
-        d = (l, l)
-        mat = np.zeros(d)
-
-        # off-diagonal changes
-        for sidx in range(l):
-            for jidx in range(l):
-                if sidx != jidx:
-                    if np.array_equal(
-                        ls_i.stateSpace[sidx][0], ls_i.stateSpace[jidx][0]
-                    ):  # arrival change
-                        aj = ls_i.arrivalJumpOne(
-                            ls_i.stateSpace[sidx], ls_i.stateSpace[jidx]
-                        )
-                        mat[sidx, jidx] = self.queue.arrivalGenerator[aj[0], aj[1]]
-                    elif (
-                        ls_i.stateSpace[sidx][1] == ls_i.stateSpace[jidx][1]
-                    ):  # service change
-                        sj = ls_i.serviceJumpOne(
-                            ls_i.stateSpace[sidx], ls_i.stateSpace[jidx]
-                        )
-                        if sj[0] != -1 and sj[1] != -1:  # feasible jump
-                            sp = ls_i.stateSpace[sidx][0]
-                            mat[sidx, jidx] = (
-                                sp[sj[0]] * self.queue.serviceGenerator[sj[0], sj[1]]
-                            )
-        # diagonal changes
-        sm = (
-            np.sum(mat, axis=1)
-            + np.sum(forwardInhomMat, axis=1)
-            + np.sum(backwardInhomMat, axis=1)
-        )
-        for sidx in range(l):
-            mat[sidx, sidx] = -sm[sidx]
-        return mat
+        return self.__localMatrix(i, forwardInhomMat, backwardInhomMat)
 
     def createCornerMatrix(self) -> np.array:
         """
@@ -378,3 +259,156 @@ class SubMatrices:
             np.array: The corner matrix (matrix).
         """
         return np.add(self.localMat, np.matmul(self.neutsMat, self.backwardMat))
+
+    def __localMatrix(
+        self, l: int, forwardMat: np.array, backwardMat: np.array
+    ) -> np.array:
+        """
+        Returns the matrix of local transitions in level l, kron(T, I) + kron(I, P),
+        where T holds the off-diagonal of the generator of the inter-arrival time
+        distribution and P the phase changes of the busy servers. The diagonal makes
+        the rows of the generator sum to zero, including the forward and backward
+        transitions.
+
+        Args:
+            l (int): The level.
+            forwardMat (np.array): The forward transitions out of level l.
+            backwardMat (np.array): The backward transitions out of level l.
+
+        Returns:
+            np.array: The local transition rates (matrix).
+        """
+
+        arrivalGen = np.asarray(self.queue.arrivalGenerator, dtype=float)
+        arrivalChange = arrivalGen - np.diag(np.diag(arrivalGen))
+        phaseMat = self.__servicePhaseMatrix(l)
+        mat = np.kron(arrivalChange, np.identity(phaseMat.shape[0])) + np.kron(
+            np.identity(arrivalGen.shape[0]), phaseMat
+        )
+        # diagonal changes
+        sm = (
+            np.sum(mat, axis=1)
+            + np.sum(np.asarray(forwardMat), axis=1)
+            + np.sum(np.asarray(backwardMat), axis=1)
+        )
+        np.fill_diagonal(mat, -sm)
+        return mat
+
+    def __arrivalRenewalMatrix(self) -> np.array:
+        """
+        Returns the arrival phase transitions at an arrival, t a, where a and t are
+        the initial distribution and exit rates of the inter-arrival time
+        distribution.
+
+        Returns:
+            np.array: The arrival phase transition rates (matrix).
+        """
+
+        return np.outer(
+            np.asarray(self.queue.arrivalExitRates, dtype=float),
+            np.asarray(self.queue.arrivalInitDistribution, dtype=float),
+        )
+
+    def __serviceStateIndex(self, l: int) -> tuple:
+        """
+        Returns the service states at level l, in the order of
+        LocalStateSpace.serviceStateSpace, together with the index of each state.
+        The states are derived once for each number of busy servers.
+
+        Args:
+            l (int): The level, i.e. the number of customers in the system.
+
+        Returns:
+            tuple: The service states (list of tuples with the number of busy
+                servers in each service phase) and a dictionary mapping each state
+                to its index.
+        """
+
+        n = min(l, self.queue.servers)
+        if n not in self.serviceStates:
+            ls = LocalStateSpace(self.queue)
+            states = [tuple(int(k) for k in s) for s in ls.serviceStateSpace(n)]
+            index = {s: idx for idx, s in enumerate(states)}
+            self.serviceStates[n] = (states, index)
+        return self.serviceStates[n]
+
+    def __serviceStartMatrix(self, l: int) -> np.array:
+        """
+        Returns the service state transitions when a customer arriving at level l
+        starts service, i.e. an idle server becomes busy in service phase k with
+        probability b_k, where b is the initial distribution of the service time
+        distribution. Assumes l is less than the number of servers.
+
+        Args:
+            l (int): The level before the service start.
+
+        Returns:
+            np.array: The transition probabilities from the service states of level
+                l to those of level l+1 (matrix).
+        """
+
+        statesFrom, _ = self.__serviceStateIndex(l)
+        statesTo, indexTo = self.__serviceStateIndex(l + 1)
+        b = np.asarray(self.queue.serviceInitDistribution, dtype=float).reshape(-1)
+        mat = np.zeros((len(statesFrom), len(statesTo)))
+        for idx, s in enumerate(statesFrom):
+            for k in range(len(s)):
+                s2 = list(s)
+                s2[k] += 1
+                mat[idx, indexTo[tuple(s2)]] = b[k]
+        return mat
+
+    def __serviceEndMatrix(self, l: int) -> np.array:
+        """
+        Returns the service state transitions when a customer at level l completes
+        service, i.e. one of the s_k busy servers in service phase k becomes idle at
+        rate s_k t_k, where t holds the exit rates of the service time distribution.
+        Assumes 0<l<=servers.
+
+        Args:
+            l (int): The level before the service completion.
+
+        Returns:
+            np.array: The transition rates from the service states of level l to
+                those of level l-1 (matrix).
+        """
+
+        statesFrom, _ = self.__serviceStateIndex(l)
+        statesTo, indexTo = self.__serviceStateIndex(l - 1)
+        t = np.asarray(self.queue.serviceExitRates, dtype=float).reshape(-1)
+        mat = np.zeros((len(statesFrom), len(statesTo)))
+        for idx, s in enumerate(statesFrom):
+            for k in range(len(s)):
+                if s[k] > 0:
+                    s2 = list(s)
+                    s2[k] -= 1
+                    mat[idx, indexTo[tuple(s2)]] = s[k] * t[k]
+        return mat
+
+    def __servicePhaseMatrix(self, l: int) -> np.array:
+        """
+        Returns the service state transitions at level l when a busy server changes
+        service phase, i.e. one of the s_k busy servers in phase k moves to phase j
+        at rate s_k S_kj, where S is the generator of the service time distribution.
+        The diagonal is zero.
+
+        Args:
+            l (int): The level.
+
+        Returns:
+            np.array: The phase change rates (matrix).
+        """
+
+        states, index = self.__serviceStateIndex(l)
+        serviceGen = np.asarray(self.queue.serviceGenerator, dtype=float)
+        mat = np.zeros((len(states), len(states)))
+        for idx, s in enumerate(states):
+            for k in range(len(s)):
+                if s[k] > 0:
+                    for j in range(len(s)):
+                        if j != k and serviceGen[k, j] != 0:
+                            s2 = list(s)
+                            s2[k] -= 1
+                            s2[j] += 1
+                            mat[idx, index[tuple(s2)]] = s[k] * serviceGen[k, j]
+        return mat
