@@ -384,6 +384,11 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
         "probEmpty virtual": metric(case, label, "probEmpty(type='virtual')", mdl.probEmpty, type="virtual"),
     }
 
+    #The distribution observed by the customers must sum to one, P(K<C) + P(W>0) = 1
+    total = sum(metric(case, label, "probK(%d, type='actual')" % k, mdl.probK, k, type="actual") for k in range(servers)) + theory["probWait actual"]
+    if not abs(total - 1.0) <= tol:
+        sys.exit("Validation test failed. Queue %d (%s): P(K<C) + P(W>0) observed by the customers is %.15g, not one." % (case, label, total))
+
     #Simulate the queue
     horizons = phMean(arrInit, arrGen) * nWarmup * np.linspace(horizonStart, horizonEnd, nHorizons)
     wait, service, seen, hSeen, hQueue, hWait, windowOk, horizonsOk, coherent = simulateQueue(
@@ -422,6 +427,10 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
             difference = np.max(np.abs(values[method] - values[waitMethods[0]]))
             if not difference <= methodTol:
                 sys.exit("Validation test failed. Queue %d (%s): waitDist %s differs by %.3g between methods '%s' and '%s'." % (case, label, waitType, difference, waitMethods[0], method))
+        #P(W>0) must equal probWait
+        difference = abs(values[waitMethods[0]][0] - theory["probWait %s" % waitType])
+        if not difference <= methodTol:
+            sys.exit("Validation test failed. Queue %d (%s): waitDist(0, type='%s') differs by %.3g from probWait." % (case, label, waitType, difference))
 
     #The methods deriving Neuts' matrix and the boundary probabilities must agree
     #with the default

@@ -118,8 +118,7 @@ class model:
         elif self.boundaryMethod == "gauss":
             self.__solveBoundary(method="gauss")
         # precalculations
-        self.__storeAllExitPhase()
-        self.__storeAllProbPhasei()
+        self.__storeArrivalRate()
         # waiting time distributions, derived when first needed
         self.waitPH = None
         self.uniformizationTerms = {}
@@ -201,11 +200,10 @@ class model:
         """
         if self.feasibleParam:
             if type == "actual":  # observed by the customers
-                p = 0
-                for k in range(self.queue.servers):
-                    p += self.__probKArrivals(k)
-                pw = p.item()
-                return 1 - pw
+                return float(
+                    np.sum(self.__exitRateWeighted(self.__levelSumDist()))
+                    / self.arrivalRate
+                )
             elif type == "virtual":  # observed by Poisson arrivals
                 l = len(self.ls.stateSpace)
                 return 1 - np.sum(
@@ -229,8 +227,7 @@ class model:
         """
         if self.feasibleParam:
             if type == "actual":  # observed by the customers
-                p = self.__probKArrivals(0)
-                return p.item()
+                return float(np.sum(self.__arrivalEpochDist(0)))
             elif type == "virtual":  # observed by Poisson arrivals
                 s = self.localState(0)
                 return np.sum(self.boundaryProb[0, 0 : len(s)])
@@ -320,127 +317,46 @@ class model:
         """
         if self.feasibleParam:
             if type == "actual":  # observed by the customers
-                return self.__probKArrivals(k).item()
+                return float(np.sum(self.__arrivalEpochDist(k)))
             elif type == "virtual":  # observed by Poisson arrivals
                 return np.sum(self.localStateDist(k))
         else:
             return float("nan")
 
-    def __probKArrivals(self, k: int) -> float:
+    def __arrivalEpochDist(self, k: int) -> np.array:
         """
-        Returns the probability that an arriving customer finds k customers in the
-        system.
+        Returns the distribution of the service state of level k at arrival epochs,
+        i.e. the probability that an arriving customer finds k customers in the
+        system and the servers in each service state. The arrival-epoch
+        distribution of level k is x_k diag(t (x) e) / lambda, where x_k is the
+        local state distribution of level k, t holds the exit rates of the
+        inter-arrival time distribution and lambda is the arrival rate.
 
         Args:
-            k (int): The number of customers.
+            k (int): The level, i.e. the number of customers in the system.
 
         Returns:
-            float: The probability of finding k customers.
+            np.array: The probability of each service state (1-D array).
         """
-        pr = 0
-        for i in range(self.queue.nPhasesArrival()):
-            pr += self.__probKPhase(k, i) * self.allExitPhase[0, i]
-        return pr
+        return self.__exitRateWeighted(self.localStateDist(k)) / self.arrivalRate
 
-    def __probServiceStateArrivals(self, k: int, j: int) -> float:
+    def __exitRateWeighted(self, x: np.array) -> np.array:
         """
-        Returns the probability that an arriving customer finds k customers in the
-        system and the servers in service state j.
+        Returns x (t (x) I) for a vector x over the states of a level, i.e. the
+        probability of each arrival phase and service state weighted by the exit
+        rate of the arrival phase and summed over the arrival phases.
 
         Args:
-            k (int): The number of customers.
-            j (int): The service state.
+            x (np.array): A vector over the states of a level, with the arrival
+                phase outermost (row vector).
 
         Returns:
-            float: The probability of finding level k and service state j.
+            np.array: The weighted sum for each service state (1-D array).
         """
-        pr = 0
-        for i in range(self.queue.nPhasesArrival()):
-            pr += self.__probServiceStatePhase(k, i, j) * self.allExitPhase[0, i]
-        return pr
-
-    def __probKPhase(self, k: int, i: int) -> float:
-        """
-        Returns the probability that the process is in level k, given that the arrival
-        process is in phase i.
-
-        Args:
-            k (int): The level.
-            i (int): The arrival phase.
-
-        Returns:
-            float: The conditional probability of level k.
-        """
-        # returns the conditional probability that
-        # the process is in level k when the process
-        # is also in phase i of the arrival process
-        s = self.localState(k)
-        ids = [m for m, sublist in enumerate(s) if sublist[1] == i]
-        lk = np.zeros((len(s), 1))
-        for idx in ids:
-            lk[idx] = 1
-        numer = np.matmul(self.localStateDist(k), lk)
-        return numer / self.__probPhase(i)
-
-    def __probServiceStatePhase(self, k: int, i: int, j: int) -> float:
-        """
-        Returns the probability that the process is in level k and service state j,
-        given that the arrival process is in phase i.
-
-        Args:
-            k (int): The level.
-            i (int): The arrival phase.
-            j (int): The service state.
-
-        Returns:
-            float: The conditional probability of level k and service state j.
-        """
-        # returns the conditional probability that
-        # the process is in level k and service in
-        # local 'service-state' j when the process
-        # is also in phase i of the arrival process
-        s = self.localState(k)
-        ids = [m for m, sublist in enumerate(s) if sublist[1] == i]
-        ids_j = ids[j]
-        lk = np.zeros((len(s), 1))
-        lk[ids_j] = 1
-        numer = np.matmul(self.localStateDist(k), lk)
-        return numer / self.allProbPhasei[0, i]
-
-    def __vectorProbServiceStatePhase(
-        self,
-        i: int,
-        nSerStates: int,
-        state: list,
-        locStateDist: np.array,
-    ) -> np.array:
-        """
-        Returns the probability of each service state of a level, given that the
-        arrival process is in phase i.
-
-        Args:
-            i (int): The arrival phase.
-            nSerStates (int): The number of service states.
-            state (list): The local state space of the level.
-            locStateDist (np.array): The local state distribution of the level (row
-                vector).
-
-        Returns:
-            np.array: The conditional probability of each service state (row
-                vector).
-        """
-        # returns a vector of conditional probabilities
-        # for each local 'service-state' evaluating if the
-        # process is in level k when the process is also in
-        # phase i of the arrival process
-        prvec = np.zeros((1, nSerStates))
-        ids = [m for m, sublist in enumerate(state) if sublist[1] == i]
-        for j in range(nSerStates):
-            lk = np.zeros((len(state), 1))
-            lk[ids[j], 0] = 1
-            numer = np.matmul(locStateDist, lk)
-            prvec[0, j] = numer.item() / self.allProbPhasei[0, i]
-        return prvec
+        exitRates = np.asarray(self.queue.arrivalExitRates, dtype=float).ravel()
+        return np.matmul(
+            exitRates, np.reshape(np.asarray(x, dtype=float), (exitRates.size, -1))
+        )
 
     def __nServiceStates(self, k: int) -> int:
         """
@@ -456,86 +372,20 @@ class model:
         ids = [m for m, sublist in enumerate(s) if sublist[1] == 0]
         return len(ids)
 
-    def __probPhase(self, i: int) -> float:
+    def __storeArrivalRate(self) -> None:
         """
-        Returns the probability that the arrival process is in phase i.
-
-        Args:
-            i (int): The arrival phase.
-
-        Returns:
-            float: The probability of arrival phase i.
-        """
-
-        # calculate inhomogeneous part of state space
-        beta = 0
-        for j in range(self.queue.servers):
-            s = self.localState(j)
-            ids = [m for m, sublist in enumerate(s) if sublist[1] == i]
-            lk = np.zeros((len(s), 1))
-            for idx in ids:
-                lk[idx] = 1
-            beta += np.matmul(self.localStateDist(j), lk)
-
-        # add to the inhomogeneous part
-        s = self.localState(self.queue.servers)
-        ids = [m for m, sublist in enumerate(s) if sublist[1] == i]
-        lk = np.zeros((len(s), 1))
-        for idx in ids:
-            lk[idx] = 1
-        pk = beta + np.matmul(
-            np.matmul(
-                self.localStateDist(self.queue.servers),
-                np.linalg.inv(
-                    np.subtract(
-                        np.identity(self.subMats.neutsMat.shape[1]),
-                        self.subMats.neutsMat,
-                    )
-                ),
-            ),
-            lk,
-        )
-        return pk.item()
-
-    def __probPhaseExit(self, i: int) -> float:
-        """
-        Returns the probability that the arrival process exits (i.e. an arrival
-        occurs) at the next jump out of phase i.
-
-        Args:
-            i (int): The arrival phase.
-
-        Returns:
-            float: The exit probability.
-        """
-        # the exit vector of the embedded Markov chain
-        exitProb = self.queue.arrivalDist.getembeddedchain()[2]
-        return exitProb[i]
-
-    def __storeAllExitPhase(self) -> None:
-        """
-        Computes the distribution of the phase from which an inter-arrival time ends,
-        i.e. the probability that an arrival occurs from each arrival phase, and
-        stores it in the attribute allExitPhase (row vector).
+        Computes the arrival rate from the solution of the QBD process,
+        lambda = sum_k x_k (t (x) e), and stores it in the attribute arrivalRate.
+        It equals one over the mean inter-arrival time up to the accuracy of the
+        solution, and makes the arrival-epoch distribution sum to one.
 
         Returns:
             None
         """
-
-        # the expected time spent in each phase times its exit rate, in closed form
-        self.allExitPhase = np.reshape(self.queue.arrivalDist.getexitprob(), (1, -1))
-
-    def __storeAllProbPhasei(self) -> None:
-        """
-        Computes the probability of each arrival phase and stores it in the attribute
-        allProbPhasei.
-
-        Returns:
-            None
-        """
-        self.allProbPhasei = np.zeros((1, self.queue.nPhasesArrival()))
-        for i in range(self.queue.nPhasesArrival()):
-            self.allProbPhasei[0, i] = self.__probPhase(i)
+        rate = np.sum(self.__exitRateWeighted(self.__levelSumDist()))
+        for k in range(self.queue.servers):
+            rate += np.sum(self.__exitRateWeighted(self.localStateDist(k)))
+        self.arrivalRate = float(rate)
 
     def localStateDist(self, k: int) -> np.array:
         """
@@ -852,11 +702,6 @@ class model:
         """
 
         # fundamental parameters
-        l = len(self.ls.stateSpace)
-        state = self.localState(self.queue.servers)
-        xc = self.boundaryProb[
-            0, (self.boundaryProb.shape[1] - l) : self.boundaryProb.shape[1]
-        ]
         pw = self.probWait(type="actual")
 
         # construct QBD observed by arriving customers that have to wait
@@ -886,37 +731,12 @@ class model:
         ct = self.queue.servers - 1
         while (pw - cm) > 0.1 * self.eps:
             ct += 1
-            locStateDist = np.matmul(
-                xc,
-                np.linalg.matrix_power(
-                    self.subMats.neutsMat, (ct - self.queue.servers)
-                ),
-            )
-
-            pr = np.zeros((1, nSerStates))
-            for i in range(self.queue.nPhasesArrival()):
-                prvec = self.__vectorProbServiceStatePhase(
-                    i, nSerStates, state, locStateDist
-                )
-                for j in range(nSerStates):
-                    pr[0, j] += prvec[0, j] * self.allExitPhase[0, i]
-            cm += np.sum(pr)
+            cm += np.sum(self.__arrivalEpochDist(ct))
 
         y = np.zeros((1, (ct - self.queue.servers + 1) * nSerStates))
         z = 0
         for k in range(self.queue.servers, ct + 1):
-            locStateDist = np.matmul(
-                xc,
-                np.linalg.matrix_power(self.subMats.neutsMat, (k - self.queue.servers)),
-            )
-            pr = np.zeros((1, nSerStates))
-            for i in range(self.queue.nPhasesArrival()):
-                prvec = self.__vectorProbServiceStatePhase(
-                    i, nSerStates, state, locStateDist
-                )
-                for j in range(nSerStates):
-                    pr[0, j] += prvec[0, j] * self.allExitPhase[0, i]
-            y[0, z : z + nSerStates] = pr
+            y[0, z : z + nSerStates] = self.__arrivalEpochDist(k)
             z += nSerStates
 
         # employ uniformization
@@ -1119,8 +939,7 @@ class model:
 
             # the actual waiting time, by time reversal on the service states in use
             phi = np.matmul(T - Sc, np.ones(nSerStates))
-            arrivalRate = 1 / self.queue.meanInterArrivalTime()
-            pWait = pB * np.dot(a, phi) / arrivalRate
+            pWait = pB * np.dot(a, phi) / self.arrivalRate
             keep = a > 0
             aKeep = a[keep]
             r = aKeep * phi[keep] / np.dot(aKeep, phi[keep])
@@ -1178,7 +997,7 @@ class model:
             if type == "actual":
                 weights = (
                     np.asarray(self.queue.arrivalExitRates, dtype=float)
-                    * self.queue.meanInterArrivalTime()
+                    / self.arrivalRate
                 )
             elif type == "virtual":
                 weights = np.ones((self.queue.nPhasesArrival(), 1))

@@ -136,9 +136,35 @@ print(np.max(diffWaitMethods))
 
 #Parameters of the waiting time distribution, P(W>0) and E[W] difference, largest
 initDist, phGen = mdl.waitDistParameters()
-diffParameters = max(abs(np.sum(initDist)-waitDistMMC(3,1,servers,0)),
-                     abs(-np.sum(np.matmul(initDist,np.linalg.inv(phGen)))-meanWaitingTimeMMC(3,1,servers)))
+diffParameters = np.max([abs(np.sum(initDist)-waitDistMMC(3,1,servers,0)),
+                         abs(-np.sum(np.matmul(initDist,np.linalg.inv(phGen)))-meanWaitingTimeMMC(3,1,servers))])
 print(diffParameters)
+
+#P(K=k) difference for both types and k up to 2*servers+4 (the distributions
+#observed by the customers and by Poisson arrivals are equal when the arrivals are
+#Poisson), largest
+diffProbK = []
+for k in range(2*servers+5):
+    for kType in ("actual","virtual"):
+        diffProbK.append(abs(mdl.probK(k,type=kType)-probNOccupied(3,1,servers,k)))
+print(np.max(diffProbK))
+
+#The same queue with an extra arrival phase that is never visited (initial
+#probability zero and no transitions into it). P(K=k), P(W>0) and P(W>t) for each
+#method of waitDist, largest difference
+arrivalInitUnvisited = np.matrix([[0,(1/6),(1/3),(1/2)]])
+arrivalGeneratorUnvisited = np.matrix([[-3,0,0,0],
+                                       [0,-13,4,6],
+                                       [0,13,-19,3],
+                                       [0,3,1,-7]])
+mdlUnvisited = phph.model(arrivalInitUnvisited,arrivalGeneratorUnvisited,
+                          serviceInitDistribution,serviceGenerator,
+                          servers)
+diffUnvisited = [abs(mdlUnvisited.probK(k)-probNOccupied(3,1,servers,k)) for k in range(2*servers+5)]
+diffUnvisited.append(abs(mdlUnvisited.probWait()-waitDistMMC(3,1,servers,0)))
+for method in ("asmussen","ramaswami","brute"):
+    diffUnvisited.append(abs(mdlUnvisited.waitDist(1,method=method)-waitDistMMC(3,1,servers,1)))
+print(np.max(diffUnvisited))
 
 #E[W], E[C], P(C=0) and P(W>t), largest difference for each combination of the methods
 #deriving Neuts' matrix and the boundary probabilities
@@ -166,7 +192,7 @@ for methods in ({"neutsMethod":"unknown"},{"boundaryMethod":"unknown"}):
     if mdlUnknown.feasibleParam or not output.getvalue().startswith("Error"):
         missingError = True
 
-if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or missingWarning or missingError:
+if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffProbK),9)!=0.0 or np.round(np.max(diffUnvisited),9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or missingWarning or missingError:
     sys.exit("Validation test failed. The metrics could not be replicated.")
 else:
     print("queue_test passed!")
