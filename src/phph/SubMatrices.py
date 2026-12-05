@@ -43,13 +43,14 @@ class SubMatrices:
         elif method == "stewart":
             self.stewart(eps)
 
-    def logRed(self, eps: float) -> None:
+    def logRed(self, eps: float, maxIter: int = 100) -> None:
         """
         Derives Neuts' matrix R using logarithmic reduction and stores it in the
         attribute neutsMat. Based on an implementation in Matlab by B. F. Nielsen.
-
+        
         Args:
             eps (float): The convergence tolerance.
+            maxIter (int, default=100): The maximum number of iterations.
 
         Returns:
             None
@@ -69,7 +70,9 @@ class SubMatrices:
         Pi = B0
         # run
         tol = 1
-        while tol > eps:
+        nIter = 0
+        while tol > eps and nIter < maxIter:
+            nIter += 1
             localMatstar = Iden - np.matmul(B0, B2) - np.matmul(B2, B0)
             forwardMatstar = np.linalg.matrix_power(B0, 2)
             backwardMatstar = np.linalg.matrix_power(B2, 2)
@@ -80,6 +83,16 @@ class SubMatrices:
             # check convergence
             xtol = np.absolute(np.subtract(np.ones((l, 1)), S.sum(axis=1)))
             tol = xtol.max()
+        # check convergence (a NaN tolerance also counts as not converged)
+        self.neutsConverged = bool(tol <= eps)
+        if not self.neutsConverged:
+            print(
+                "Error: Logarithmic reduction did not converge within",
+                maxIter,
+                "iterations.",
+            )
+            self.neutsMat = np.full((l, l), np.nan)
+            return
         # derive the fundamental matrices
         Gmat = S
         Umat = np.add(self.localMat, np.matmul(self.forwardMat, Gmat))
@@ -114,6 +127,7 @@ class SubMatrices:
                 -V, np.matmul(np.matmul(self.neutsMat, self.neutsMat), W)
             )
         self.neutsMat = np.copy(Rbis)
+        self.neutsConverged = True
 
     def createFundamentalMatrices(self) -> None:
         """

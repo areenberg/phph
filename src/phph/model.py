@@ -92,6 +92,9 @@ class model:
         self.subMats.createLocalMatrix(self.ls)
         # solve the boundary probabilities
         self.__solveBoundaryRk()
+        if not self.subMats.neutsConverged:
+            self.feasibleParam = False
+            return
         # precalculations
         self.__storeAllExitPhase()
         self.__storeAllProbPhasei()
@@ -596,6 +599,8 @@ class model:
 
         # derive Neuts' matrix of the homogeneous part
         self.subMats.createNeutsMatrix(self.eps, method="logred")
+        if not self.subMats.neutsConverged:
+            return
 
         # forward, backward and local matrices of the inhomogeneous part
         forwardMats = []
