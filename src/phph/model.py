@@ -246,7 +246,7 @@ class model:
                 customers, or "virtual" for that of Poisson arrivals.
             method (str, default="asmussen"): The algorithm. "asmussen" evaluates the
                 phase-type distribution of the waiting time, which is derived the
-                first time it is needed and then reused. The parameters can then be
+                first time it is needed and then reused. The parameters can be
                 returned with waitDistParameters.
                 "ramaswami" evaluates the waiting time by uniformization, with the
                 coefficients of the series derived the first time they are needed
@@ -274,11 +274,9 @@ class model:
     def waitDistParameters(self, type: str = "actual") -> tuple:
         """
         Returns the parameters of the phase-type distribution of the waiting time,
-        derived with Asmussen's method. The parameters are derived, for both types,
-        the first time waitDist is called with method="asmussen", so call waitDist
-        first. The waiting time is zero with probability one minus the sum of the
-        initial distribution, i.e. the initial distribution sums to the probability
-        of waiting.
+        derived with Asmussen's method. The parameters are derived the first time
+        this method or waitDist with method="asmussen" is called, and reused
+        afterwards.
 
         Args:
             type (str, default="actual"): "actual" for the waiting time of arriving
@@ -286,17 +284,11 @@ class model:
 
         Returns:
             tuple: The initial distribution (np.array) and the phase-type generator
-                (np.array). None, with a printed warning, if the parameters have not
-                been derived yet, or NaN if the model is infeasible.
+                (np.array), or NaN if the model is infeasible.
         """
         if self.feasibleParam:
-            if self.waitPH is None:
-                print(
-                    "Warning: The parameters of the waiting time distribution have not been derived yet. Call waitDist with method='asmussen' first."
-                )
-                return None
             if type in ("actual", "virtual"):
-                waitPH = self.waitPH[type]
+                waitPH = self.__waitDistPH(type)
                 return waitPH.getinitdist(), waitPH.getphasegen()
         else:
             return float("nan")
@@ -874,7 +866,8 @@ class model:
         """
         Returns the phase-type distribution of the waiting time. The distributions
         of both types are derived with Asmussen's method the first time this method
-        is called, and are stored in the attribute waitPH.
+        is called (by waitDist or waitDistParameters), and are stored in the
+        attribute waitPH.
 
         In all-busy time, let a be the distribution of the service state, pB the
         probability that all servers are busy, and T the matrix that solves

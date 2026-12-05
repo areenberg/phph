@@ -115,12 +115,12 @@ print(diffOccupancy)
 diffProbEmpty = abs(mdl.probEmpty()-probEmptyMMC(3,1,servers))
 print(diffProbEmpty)
 
-#Parameters of the waiting time distribution before waitDist has derived them,
-#which must give a warning and no parameters (the warning is captured, not printed)
+#Parameters of the waiting time distribution before waitDist has been called,
+#which waitDistParameters must derive itself, without printing anything
 output = io.StringIO()
 with contextlib.redirect_stdout(output):
     parametersBefore = mdl.waitDistParameters()
-missingWarning = parametersBefore is not None or not output.getvalue().startswith("Warning")
+missingParameters = parametersBefore is None or output.getvalue() != ""
 
 #Probability of waiting longer than t=1 time units, P(W>t), difference
 diffWait = abs(mdl.waitDist(1)-waitDistMMC(3,1,servers,1))
@@ -139,6 +139,20 @@ initDist, phGen = mdl.waitDistParameters()
 diffParameters = np.max([abs(np.sum(initDist)-waitDistMMC(3,1,servers,0)),
                          abs(-np.sum(np.matmul(initDist,np.linalg.inv(phGen)))-meanWaitingTimeMMC(3,1,servers))])
 print(diffParameters)
+
+#The parameters must be the same whether waitDistParameters or waitDist derives
+#them, largest difference
+mdlWaitFirst = phph.model(arrivalInitDistribution,arrivalGenerator,
+                          serviceInitDistribution,serviceGenerator,
+                          servers)
+mdlWaitFirst.waitDist(1)
+initDistFirst, phGenFirst = mdlWaitFirst.waitDistParameters()
+if missingParameters:
+    diffParameterOrder = float("nan")
+else:
+    diffParameterOrder = np.max([np.max(np.abs(initDistFirst-parametersBefore[0])),
+                                 np.max(np.abs(phGenFirst-parametersBefore[1]))])
+print(diffParameterOrder)
 
 #P(K=k) difference for both types and k up to 2*servers+4 (the distributions
 #observed by the customers and by Poisson arrivals are equal when the arrivals are
@@ -192,7 +206,7 @@ for methods in ({"neutsMethod":"unknown"},{"boundaryMethod":"unknown"}):
     if mdlUnknown.feasibleParam or not output.getvalue().startswith("Error"):
         missingError = True
 
-if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffProbK),9)!=0.0 or np.round(np.max(diffUnvisited),9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or missingWarning or missingError:
+if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffProbK),9)!=0.0 or np.round(np.max(diffUnvisited),9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or np.round(diffParameterOrder,9)!=0.0 or missingParameters or missingError:
     sys.exit("Validation test failed. The metrics could not be replicated.")
 else:
     print("queue_test passed!")
