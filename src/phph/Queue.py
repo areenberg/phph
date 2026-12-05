@@ -33,9 +33,11 @@ class Queue:
                 distribution (matrix).
             servers (int): The number of servers.
             checkStability (bool, default=True): If True, checks that the queue
-                is stable and prints an error if it is not. Set to False for the
-                internal queues used to evaluate the waiting time distribution,
-                which need not be stable.
+                is stable. Set to False for the internal queues used to evaluate the
+                waiting time distribution, which need not be stable.
+
+        Raises:
+            ValueError: If checkStability is True and the queue is unstable.
         """
 
         # Parameters for the arrival process
@@ -44,40 +46,42 @@ class Queue:
         self.arrivalDist = ph.dist(
             initdist=arrivalInitDistribution, phgen=arrivalGenerator
         )
-        self.arrivalExitRates = np.reshape(self.arrivalDist.getexitrates(), (-1, 1))
+        self.arrivalExitRates = np.reshape(
+            np.asarray(self.arrivalDist.getexitrates(), dtype=float), (-1, 1)
+        )
         # Parameters for the service process
         self.serviceInitDistribution = serviceInitDistribution
         self.serviceGenerator = serviceGenerator
         self.serviceDist = ph.dist(
             initdist=serviceInitDistribution, phgen=serviceGenerator
         )
-        self.serviceExitRates = np.reshape(self.serviceDist.getexitrates(), (-1, 1))
+        self.serviceExitRates = np.reshape(
+            np.asarray(self.serviceDist.getexitrates(), dtype=float), (-1, 1)
+        )
         # number of servers
         self.servers = servers
         # check parameters
-        self.feasible = True
         if checkStability:
             self.checkParameters()
 
     def checkParameters(self) -> None:
         """
         Checks that the queue is stable, i.e. that the arrival rate is less than the
-        service rate times the number of servers. Sets the attribute feasible to False
-        and prints an error if it is not.
+        service rate times the number of servers.
 
         Returns:
             None
+
+        Raises:
+            ValueError: If the queue is unstable.
         """
         arrivalRate = 1 / self.meanInterArrivalTime()
         serviceRate = 1 / self.meanInterServiceTime()
-        if arrivalRate >= serviceRate * self.servers:
-            self.feasible = False
-            print(
-                "Error: The model is infeasible since arrivalRate > serviceRate x servers"
-            )
-            print(
-                "arrivalRate / (serviceRate x servers) =",
-                arrivalRate / (serviceRate * self.servers),
+        load = arrivalRate / (serviceRate * self.servers)
+        if not load < 1:
+            raise ValueError(
+                "The queue is unstable, since arrivalRate / (serviceRate x servers) "
+                f"= {load:.10g} is not below one."
             )
 
     def nPhasesArrival(self) -> int:

@@ -70,8 +70,8 @@ methodTol = 1e-8
 #compared with the default (logred, rk), and the largest relative difference allowed.
 #stewart stops when the residual A0 + R A1 + R^2 A2 is below the model's eps, which
 #leaves a larger error in Neuts' matrix than logred (largest difference measured
-#1.4e-8; 4e-10 for gauss)
-solverMethods = (("logred", "gauss"), ("stewart", "rk"), ("stewart", "gauss"))
+#1.4e-8; 4e-10 for gauss and 3.6e-9 for power)
+solverMethods = (("logred", "gauss"), ("logred", "power"), ("stewart", "rk"), ("stewart", "gauss"))
 solverTol = 1e-7
 
 #--------------------------------
@@ -369,9 +369,10 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
     arrGen = arrGen * arrivalRate * phMean(arrInit, arrGen)
 
     #Create the model
-    mdl = phph.model(arrInit, arrGen, serInit, serGen, servers)
-    if not mdl.feasibleParam:
-        sys.exit("Validation test failed. Queue %d (%s) was found infeasible by phph." % (case, label))
+    try:
+        mdl = phph.model(arrInit, arrGen, serInit, serGen, servers)
+    except Exception as error:
+        sys.exit("Validation test failed. Queue %d (%s): phph.model raised %s: %s" % (case, label, type(error).__name__, error))
 
     theory = {
         "meanWaitingTime": metric(case, label, "meanWaitingTime", mdl.meanWaitingTime),
@@ -436,9 +437,10 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
     #with the default
     defaultValues = solverMetrics(case, label, mdl, points)
     for neutsMethod, boundaryMethod in solverMethods:
-        mdlSolver = phph.model(arrInit, arrGen, serInit, serGen, servers, neutsMethod=neutsMethod, boundaryMethod=boundaryMethod)
-        if not mdlSolver.feasibleParam:
-            sys.exit("Validation test failed. Queue %d (%s) was found infeasible by phph with neutsMethod='%s' and boundaryMethod='%s'." % (case, label, neutsMethod, boundaryMethod))
+        try:
+            mdlSolver = phph.model(arrInit, arrGen, serInit, serGen, servers, neutsMethod=neutsMethod, boundaryMethod=boundaryMethod)
+        except Exception as error:
+            sys.exit("Validation test failed. Queue %d (%s): phph.model with neutsMethod='%s' and boundaryMethod='%s' raised %s: %s" % (case, label, neutsMethod, boundaryMethod, type(error).__name__, error))
         difference = np.max(np.abs(solverMetrics(case, label, mdlSolver, points) - defaultValues) / defaultValues)
         if not difference <= solverTol:
             sys.exit("Validation test failed. Queue %d (%s): the metrics differ by %.3g (relative) between the default methods and neutsMethod='%s', boundaryMethod='%s'." % (case, label, difference, neutsMethod, boundaryMethod))

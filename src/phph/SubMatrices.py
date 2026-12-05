@@ -36,12 +36,18 @@ class SubMatrices:
 
         Returns:
             None
+
+        Raises:
+            ValueError: If method is unknown.
+            RuntimeError: If the algorithm does not converge.
         """
 
         if method == "logred":
             self.logRed(eps)
         elif method == "stewart":
             self.stewart(eps)
+        else:
+            raise ValueError(f"method must be 'logred' or 'stewart', not {method!r}.")
 
     def logRed(self, eps: float, maxIter: int = 100) -> None:
         """
@@ -54,6 +60,10 @@ class SubMatrices:
 
         Returns:
             None
+
+        Raises:
+            RuntimeError: If the algorithm does not converge within maxIter
+                iterations.
 
         References:
             Latouche, G., & Ramaswami, V. (1993). A logarithmic reduction algorithm
@@ -84,15 +94,11 @@ class SubMatrices:
             xtol = np.absolute(np.subtract(np.ones((l, 1)), S.sum(axis=1)))
             tol = xtol.max()
         # check convergence (a NaN tolerance also counts as not converged)
-        self.neutsConverged = bool(tol <= eps)
-        if not self.neutsConverged:
-            print(
-                "Error: Logarithmic reduction did not converge within",
-                maxIter,
-                "iterations.",
+        if not tol <= eps:
+            raise RuntimeError(
+                f"Logarithmic reduction did not converge within {maxIter} "
+                "iterations."
             )
-            self.neutsMat = np.full((l, l), np.nan)
-            return
         # derive the fundamental matrices
         Gmat = S
         Umat = np.add(self.localMat, np.matmul(self.forwardMat, Gmat))
@@ -111,6 +117,10 @@ class SubMatrices:
 
         Returns:
             None
+
+        Raises:
+            RuntimeError: If the algorithm does not converge within maxIter
+                iterations.
 
         References:
             Stewart, W. J. (2009). Probability, Markov Chains, Queues, and
@@ -140,14 +150,11 @@ class SubMatrices:
             )
             tol = np.linalg.norm(residual, 1)
         # check convergence (a NaN tolerance also counts as not converged)
-        self.neutsConverged = bool(tol <= eps)
-        if not self.neutsConverged:
-            print(
-                "Error: Successive substitution did not converge within",
-                maxIter,
-                "iterations.",
+        if not tol <= eps:
+            raise RuntimeError(
+                f"Successive substitution did not converge within {maxIter} "
+                "iterations."
             )
-            self.neutsMat = np.full((l, l), np.nan)
 
     def createFundamentalMatrices(self) -> None:
         """
@@ -163,8 +170,8 @@ class SubMatrices:
         ls.generateStateSpace(self.queue.servers)
 
         self.createForwardMatrix(ls)
-        self.createBackwardMatrix(ls)
-        self.createLocalMatrix(ls)
+        self.createBackwardMatrix()
+        self.createLocalMatrix()
 
     def createForwardMatrix(self, ls: LocalStateSpace) -> None:
         """
@@ -184,7 +191,7 @@ class SubMatrices:
         n = ls.serviceSpaceSize(self.queue.servers)
         self.forwardMat = np.kron(self.__arrivalRenewalMatrix(), np.identity(n))
 
-    def createBackwardMatrix(self, ls: LocalStateSpace) -> None:
+    def createBackwardMatrix(self) -> None:
         """
         Derives the matrix of backward transitions (service completions) in the
         homogeneous part of the state space and stores it in the attribute
@@ -192,9 +199,6 @@ class SubMatrices:
         the first customer in the queue, so backwardMat = kron(I, D U), where D
         holds the completions out of the service states with all servers busy and U
         the service starts that make all servers busy again.
-
-        Args:
-            ls (LocalStateSpace): The local state space of the homogeneous levels.
 
         Returns:
             None
@@ -206,14 +210,11 @@ class SubMatrices:
         )
         self.backwardMat = np.kron(np.identity(self.queue.nPhasesArrival()), replaceMat)
 
-    def createLocalMatrix(self, ls: LocalStateSpace) -> None:
+    def createLocalMatrix(self) -> None:
         """
         Derives the matrix of local transitions (phase changes) in the homogeneous
         part of the state space and stores it in the attribute localMat. Assumes the
         forward and backward matrices have been derived.
-
-        Args:
-            ls (LocalStateSpace): The local state space of the homogeneous levels.
 
         Returns:
             None
@@ -223,17 +224,16 @@ class SubMatrices:
             self.queue.servers, self.forwardMat, self.backwardMat
         )
 
-    def createForwardInhomMatrix(self, i: int, j: int) -> np.array:
+    def createForwardInhomMatrix(self, i: int) -> np.array:
         """
-        Returns the matrix of forward transitions from level i to level j in the
+        Returns the matrix of forward transitions from level i to level i+1 in the
         inhomogeneous part of the state space, kron(t a, U), where a and t are the
         initial distribution and exit rates of the inter-arrival time distribution
-        and U holds the service starts of the arriving customer. Assumes j=i+1 and
-        i is less than the number of servers.
+        and U holds the service starts of the arriving customer. Assumes i is less
+        than the number of servers.
 
         Args:
             i (int): The level transitions start from.
-            j (int): The level transitions end in.
 
         Returns:
             np.array: The forward transition rates (matrix).
@@ -241,16 +241,14 @@ class SubMatrices:
 
         return np.kron(self.__arrivalRenewalMatrix(), self.__serviceStartMatrix(i))
 
-    def createBackwardInhomMatrix(self, i: int, j: int) -> np.array:
+    def createBackwardInhomMatrix(self, i: int) -> np.array:
         """
-        Returns the matrix of backward transitions from level i to level j in the
+        Returns the matrix of backward transitions from level i to level i-1 in the
         inhomogeneous part of the state space, kron(I, D), where D holds the service
-        completions out of the service states of level i. Assumes j=i-1 and
-        0<i<=servers.
+        completions out of the service states of level i. Assumes 0<i<=servers.
 
         Args:
             i (int): The level transitions start from.
-            j (int): The level transitions end in.
 
         Returns:
             np.array: The backward transition rates (matrix).

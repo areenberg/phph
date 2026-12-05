@@ -54,7 +54,8 @@ class BlockUniformization:
     def __numbIter(self, t: float) -> int:
         """
         Returns the number of terms needed in the uniformization series to reach
-        the truncation tolerance.
+        the truncation tolerance, or, if the tolerance is below the rounding error,
+        until the remaining terms no longer change the sum.
 
         Args:
             t (float): The time.
@@ -70,6 +71,8 @@ class BlockUniformization:
         tol = (1 - self.eps) * math.exp(unit)
         while sigma < tol:
             si = si * ((unit) / (K + 1))
+            if sigma + si == sigma:
+                break
             sigma = sigma + si
             K += 1
         return K

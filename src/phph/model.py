@@ -1,4 +1,5 @@
 import math
+import numbers
 import numpy as np
 import phasedist as ph
 from scipy.stats import poisson
@@ -45,51 +46,54 @@ class model:
                 matrix R, "logred" (logarithmic reduction) or "stewart" (successive
                 substitution).
             boundaryMethod (str, default="rk"): The algorithm deriving the boundary
-                probabilities, "rk" (the level-dependent matrices R_k) or "gauss"
-                (Gaussian elimination of the generator of the boundary levels).
+                probabilities, "rk" (the level-dependent matrices R_k), "gauss"
+                (Gaussian elimination of the generator of the boundary levels) or
+                "power" (the power method on the generator of the boundary levels).
 
-        Notes
-        -----
-        If the parameters are infeasible, or the queue is unstable, an error is
-        printed and every metric returns NaN.
+        Raises:
+            TypeError: If servers or eps is not a number.
+            ValueError: If a parameter is infeasible, a method is unknown, or the
+                queue is unstable.
+            RuntimeError: If Neuts' matrix or the power method does not converge.
         """
 
-        self.feasibleParam = True
-        self.eps = eps
+        if neutsMethod not in ("logred", "stewart"):
+            raise ValueError(
+                f"neutsMethod must be 'logred' or 'stewart', not {neutsMethod!r}."
+            )
+        if boundaryMethod not in ("rk", "gauss", "power"):
+            raise ValueError(
+                "boundaryMethod must be 'rk', 'gauss' or 'power', not "
+                f"{boundaryMethod!r}."
+            )
+        if isinstance(eps, bool) or not isinstance(eps, numbers.Real):
+            raise TypeError(f"eps must be a number, not {eps.__class__.__name__}.")
+        if not 0 < eps < math.inf:
+            raise ValueError(f"eps must be a positive, finite number, not {eps!r}.")
+
+        self.eps = float(eps)
         self.neutsMethod = neutsMethod
         self.boundaryMethod = boundaryMethod
-        arrivalInitDistribution = self.__fixVector(arrivalInitDistribution)
-        serviceInitDistribution = self.__fixVector(serviceInitDistribution)
-        arrivalGenerator = self.__fixMatrix(arrivalGenerator)
-        serviceGenerator = self.__fixMatrix(serviceGenerator)
-        servers = self.__fixScalar(servers)
+        arrivalInitDistribution = self.__fixVector(
+            arrivalInitDistribution, "arrivalInitDistribution"
+        )
+        serviceInitDistribution = self.__fixVector(
+            serviceInitDistribution, "serviceInitDistribution"
+        )
+        arrivalGenerator = self.__fixMatrix(arrivalGenerator, "arrivalGenerator")
+        serviceGenerator = self.__fixMatrix(serviceGenerator, "serviceGenerator")
+        servers = self.__fixScalar(servers, "servers", 1)
+        self.__checkPhaseType(arrivalInitDistribution, arrivalGenerator, "arrival")
+        self.__checkPhaseType(serviceInitDistribution, serviceGenerator, "service")
 
-        if (
-            np.any(np.isnan(servers))
-            or not self.feasibleParameters(arrivalInitDistribution, arrivalGenerator)
-            or not self.feasibleParameters(serviceInitDistribution, serviceGenerator)
-        ):
-            self.feasibleParam = False
-
-        if neutsMethod not in ("logred", "stewart"):
-            print("Error: neutsMethod must be 'logred' or 'stewart'.")
-            self.feasibleParam = False
-        if boundaryMethod not in ("rk", "gauss"):
-            print("Error: boundaryMethod must be 'rk' or 'gauss'.")
-            self.feasibleParam = False
-
-        if self.feasibleParam:
-            self.queue = Queue(
-                arrivalInitDistribution,
-                arrivalGenerator,
-                serviceInitDistribution,
-                serviceGenerator,
-                servers,
-            )
-            if self.queue.feasible:
-                self.initialize()
-            else:
-                self.feasibleParam = False
+        self.queue = Queue(
+            arrivalInitDistribution,
+            arrivalGenerator,
+            serviceInitDistribution,
+            serviceGenerator,
+            servers,
+        )
+        self.initialize()
 
     def initialize(self) -> None:
         """
@@ -98,6 +102,9 @@ class model:
 
         Returns:
             None
+
+        Raises:
+            RuntimeError: If Neuts' matrix or the power method does not converge.
         """
 
         # create matrices
@@ -105,18 +112,15 @@ class model:
         self.ls.generateStateSpace(self.queue.servers)
         self.subMats = SubMatrices(self.queue)
         self.subMats.createForwardMatrix(self.ls)
-        self.subMats.createBackwardMatrix(self.ls)
-        self.subMats.createLocalMatrix(self.ls)
+        self.subMats.createBackwardMatrix()
+        self.subMats.createLocalMatrix()
         # derive Neuts' matrix of the homogeneous part
         self.subMats.createNeutsMatrix(self.eps, method=self.neutsMethod)
-        if not self.subMats.neutsConverged:
-            self.feasibleParam = False
-            return
         # solve the boundary probabilities
         if self.boundaryMethod == "rk":
             self.__solveBoundaryRk()
-        elif self.boundaryMethod == "gauss":
-            self.__solveBoundary(method="gauss")
+        else:
+            self.__solveBoundary(method=self.boundaryMethod)
         # precalculations
         self.__storeArrivalRate()
         # waiting time distributions, derived when first needed
@@ -128,49 +132,40 @@ class model:
         Returns the mean number of customers waiting in the queue.
 
         Returns:
-            float: The mean queue length, or NaN if the model is infeasible.
+            float: The mean queue length.
         """
-        if self.feasibleParam:
-            l = len(self.ls.stateSpace)
-            meanQueue = np.sum(
-                np.matmul(
-                    self.localStateDist(self.queue.servers + 1),
-                    np.linalg.matrix_power(
-                        np.subtract(np.identity(l), self.subMats.neutsMat), -2
-                    ),
-                )
+        l = len(self.ls.stateSpace)
+        meanQueue = np.sum(
+            np.matmul(
+                self.localStateDist(self.queue.servers + 1),
+                np.linalg.matrix_power(
+                    np.subtract(np.identity(l), self.subMats.neutsMat), -2
+                ),
             )
-            return meanQueue
-        else:
-            return float("nan")
+        )
+        return meanQueue
 
     def meanWaitingTime(self) -> float:
         """
         Returns the mean waiting time of the customers.
 
         Returns:
-            float: The mean waiting time, or NaN if the model is infeasible.
+            float: The mean waiting time.
         """
-        if self.feasibleParam:
-            meanWait = self.meanQueueLength() * self.queue.meanInterArrivalTime()
-            return meanWait
-        else:
-            return float("nan")
+        meanWait = self.meanQueueLength() * self.queue.meanInterArrivalTime()
+        return meanWait
 
     def meanOccupancy(self) -> float:
         """
         Returns the mean number of customers in the system.
 
         Returns:
-            float: The mean occupancy, or NaN if the model is infeasible.
+            float: The mean occupancy.
         """
-        if self.feasibleParam:
-            meanOcc = self.meanQueueLength() + (
-                self.queue.meanInterServiceTime() / self.queue.meanInterArrivalTime()
-            )
-            return meanOcc
-        else:
-            return float("nan")
+        meanOcc = self.meanQueueLength() + (
+            self.queue.meanInterServiceTime() / self.queue.meanInterArrivalTime()
+        )
+        return meanOcc
 
     def meanResponse(self) -> float:
         """
@@ -178,13 +173,10 @@ class model:
         system.
 
         Returns:
-            float: The mean response time, or NaN if the model is infeasible.
+            float: The mean response time.
         """
-        if self.feasibleParam:
-            resp = self.meanOccupancy() * self.queue.meanInterArrivalTime()
-            return resp
-        else:
-            return float("nan")
+        resp = self.meanOccupancy() * self.queue.meanInterArrivalTime()
+        return resp
 
     def probWait(self, type: str = "actual") -> float:
         """
@@ -196,21 +188,22 @@ class model:
                 arrivals.
 
         Returns:
-            float: The probability of waiting, or NaN if the model is infeasible.
+            float: The probability of waiting.
+
+        Raises:
+            ValueError: If type is unknown.
         """
-        if self.feasibleParam:
-            if type == "actual":  # observed by the customers
-                return float(
-                    np.sum(self.__exitRateWeighted(self.__levelSumDist()))
-                    / self.arrivalRate
-                )
-            elif type == "virtual":  # observed by Poisson arrivals
-                l = len(self.ls.stateSpace)
-                return 1 - np.sum(
-                    self.boundaryProb[0, 0 : (self.boundaryProb.shape[1] - l)]
-                )
-        else:
-            return float("nan")
+        self.__checkType(type)
+        if type == "actual":  # observed by the customers
+            return float(
+                np.sum(self.__exitRateWeighted(self.__levelSumDist()))
+                / self.arrivalRate
+            )
+        else:  # observed by Poisson arrivals
+            l = len(self.ls.stateSpace)
+            return 1 - np.sum(
+                self.boundaryProb[0, 0 : (self.boundaryProb.shape[1] - l)]
+            )
 
     def probEmpty(self, type: str = "actual") -> float:
         """
@@ -222,17 +215,17 @@ class model:
                 arrivals.
 
         Returns:
-            float: The probability that the system is empty, or NaN if the model is
-                infeasible.
+            float: The probability that the system is empty.
+
+        Raises:
+            ValueError: If type is unknown.
         """
-        if self.feasibleParam:
-            if type == "actual":  # observed by the customers
-                return float(np.sum(self.__arrivalEpochDist(0)))
-            elif type == "virtual":  # observed by Poisson arrivals
-                s = self.localState(0)
-                return np.sum(self.boundaryProb[0, 0 : len(s)])
-        else:
-            return float("nan")
+        self.__checkType(type)
+        if type == "actual":  # observed by the customers
+            return float(np.sum(self.__arrivalEpochDist(0)))
+        else:  # observed by Poisson arrivals
+            s = self.localState(0)
+            return np.sum(self.boundaryProb[0, 0 : len(s)])
 
     def waitDist(
         self, t: float, type: str = "actual", method: str = "asmussen"
@@ -251,25 +244,38 @@ class model:
                 "ramaswami" evaluates the waiting time by uniformization, with the
                 coefficients of the series derived the first time they are needed
                 and then reused. "brute" builds the QBD observed by the waiting
-                customers and adds levels until the probability left out is below
-                a tenth of eps; it is kept mainly for research purposes.
+                customers, adds levels until the probability left out is below a
+                tenth of eps and evaluates it by uniformization, truncated at eps;
+                it is kept mainly for research purposes.
 
         Returns:
-            float: The probability of waiting longer than t, or NaN if the model is
-                infeasible.
+            float: The probability of waiting longer than t.
+
+        Raises:
+            TypeError: If t is not a number.
+            ValueError: If t is negative or not finite, or type or method is
+                unknown.
+            RuntimeError: If the "ramaswami" or "brute" method does not reach the
+                tolerance.
         """
-        if self.feasibleParam:
-            if method == "asmussen" and type in ("actual", "virtual"):
-                return 1 - self.__waitDistPH(type).getcumprob(t)
-            elif method == "ramaswami" and type in ("actual", "virtual"):
-                return self.__ramaswamiWaitDist(t, type)
-            elif method == "brute":
-                if type == "actual":
-                    return self.__actualWaitDist(t)
-                elif type == "virtual":
-                    return self.__virtualWaitDist(t)
+        if method not in ("asmussen", "ramaswami", "brute"):
+            raise ValueError(
+                f"method must be 'asmussen', 'ramaswami' or 'brute', not {method!r}."
+            )
+        self.__checkType(type)
+        if isinstance(t, bool) or not isinstance(t, numbers.Real):
+            raise TypeError(f"t must be a number, not {t.__class__.__name__}.")
+        if not 0 <= t < math.inf:
+            raise ValueError(f"t must be a non-negative, finite number, not {t!r}.")
+        t = float(t)
+        if method == "asmussen":
+            return 1 - self.__waitDistPH(type).getcumprob(t)
+        elif method == "ramaswami":
+            return self.__ramaswamiWaitDist(t, type)
+        elif type == "actual":
+            return self.__actualWaitDist(t)
         else:
-            return float("nan")
+            return self.__virtualWaitDist(t)
 
     def waitDistParameters(self, type: str = "actual") -> tuple:
         """
@@ -283,15 +289,18 @@ class model:
                 customers, or "virtual" for that of Poisson arrivals.
 
         Returns:
-            tuple: The initial distribution (np.array) and the phase-type generator
-                (np.array), or NaN if the model is infeasible.
+            tuple: The initial distribution (np.array, row vector) and the
+                phase-type generator (np.array, matrix).
+
+        Raises:
+            ValueError: If type is unknown.
         """
-        if self.feasibleParam:
-            if type in ("actual", "virtual"):
-                waitPH = self.__waitDistPH(type)
-                return waitPH.getinitdist(), waitPH.getphasegen()
-        else:
-            return float("nan")
+        self.__checkType(type)
+        waitPH = self.__waitDistPH(type)
+        return (
+            np.array(waitPH.getinitdist(), dtype=float),
+            np.array(waitPH.getphasegen(), dtype=float),
+        )
 
     def probK(self, k: int, type: str = "actual") -> float:
         """
@@ -304,16 +313,34 @@ class model:
                 arrivals.
 
         Returns:
-            float: The probability of k customers, or NaN if the model is
-                infeasible.
+            float: The probability of k customers.
+
+        Raises:
+            TypeError: If k is not a number.
+            ValueError: If k is not a non-negative integer, or type is unknown.
         """
-        if self.feasibleParam:
-            if type == "actual":  # observed by the customers
-                return float(np.sum(self.__arrivalEpochDist(k)))
-            elif type == "virtual":  # observed by Poisson arrivals
-                return np.sum(self.localStateDist(k))
-        else:
-            return float("nan")
+        self.__checkType(type)
+        k = self.__fixScalar(k, "k", 0)
+        if type == "actual":  # observed by the customers
+            return float(np.sum(self.__arrivalEpochDist(k)))
+        else:  # observed by Poisson arrivals
+            return np.sum(self.localStateDist(k))
+
+    def __checkType(self, type: str) -> None:
+        """
+        Checks that the type of a metric is "actual" or "virtual".
+
+        Args:
+            type (str): The type.
+
+        Returns:
+            None
+
+        Raises:
+            ValueError: If type is unknown.
+        """
+        if type not in ("actual", "virtual"):
+            raise ValueError(f"type must be 'actual' or 'virtual', not {type!r}.")
 
     def __arrivalEpochDist(self, k: int) -> np.array:
         """
@@ -389,8 +416,13 @@ class model:
 
         Returns:
             np.array: The local state distribution (row vector).
+
+        Raises:
+            TypeError: If k is not a number.
+            ValueError: If k is not a non-negative integer.
         """
 
+        k = self.__fixScalar(k, "k", 0)
         if k >= self.queue.servers:
             l = len(self.ls.stateSpace)
             xc = self.boundaryProb[
@@ -409,13 +441,11 @@ class model:
             ls.generateStateSpace(k)
             b = len(ls.stateSpace)
             xk = self.boundaryProb[0, (a - b) : a]
-        elif k == 0:
+        else:
             ls = LocalStateSpace(self.queue)
             ls.generateStateSpace(0)
             l = len(ls.stateSpace)
             xk = self.boundaryProb[0, 0:l]
-        else:
-            print("Error: Level i cannot be a negative number.")
         return xk
 
     def localState(self, k: int) -> list:
@@ -429,8 +459,13 @@ class model:
 
         Returns:
             list: The states of the level.
+
+        Raises:
+            TypeError: If k is not a number.
+            ValueError: If k is not a non-negative integer.
         """
 
+        k = self.__fixScalar(k, "k", 0)
         ls = LocalStateSpace(self.queue)
         ls.generateStateSpace(k)
         return ls.stateSpace
@@ -466,8 +501,8 @@ class model:
         backwardMats = [None]
         localMats = [np.asarray(self.queue.arrivalGenerator, dtype=float)]
         for k in range(c):
-            forwardMats.append(self.subMats.createForwardInhomMatrix(k, k + 1))
-            backwardMats.append(self.subMats.createBackwardInhomMatrix(k + 1, k))
+            forwardMats.append(self.subMats.createForwardInhomMatrix(k))
+            backwardMats.append(self.subMats.createBackwardInhomMatrix(k + 1))
         for k in range(1, c):
             localMats.append(
                 self.subMats.createLocalInhomMatrix(
@@ -519,14 +554,20 @@ class model:
 
         Returns:
             None
+
+        Raises:
+            ValueError: If method is unknown.
+            RuntimeError: If the power method does not converge.
         """
 
+        if method not in ("gauss", "power"):
+            raise ValueError(f"method must be 'gauss' or 'power', not {method!r}.")
         boundaryMat = self.__createBoundaryMatrix()
 
         if method == "gauss":
             # solve using gaussian elimination
             x = self.__gaussianElim(boundaryMat)
-        elif method == "power":
+        else:
             # solve using the power method
             x = self.__powerMethod(boundaryMat)
         x = np.transpose(x)
@@ -566,7 +607,7 @@ class model:
         dim_j = 0
         for i in range(self.queue.servers + 1):
             if i == 0:
-                fMat = self.subMats.createForwardInhomMatrix(i, i + 1)
+                fMat = self.subMats.createForwardInhomMatrix(i)
                 lMat = self.queue.arrivalGenerator
                 boundMat[0 : lMat.shape[0], 0 : lMat.shape[1]] = lMat
                 boundMat[
@@ -574,7 +615,7 @@ class model:
                 ] = fMat
                 dim_i += fMat.shape[0]
             elif i == self.queue.servers:
-                bMat = self.subMats.createBackwardInhomMatrix(i, i - 1)
+                bMat = self.subMats.createBackwardInhomMatrix(i)
                 lMat = self.subMats.createCornerMatrix()
                 boundMat[
                     dim_i : (dim_i + bMat.shape[0]), dim_j : (dim_j + bMat.shape[1])
@@ -584,8 +625,8 @@ class model:
                     (dim_j + bMat.shape[1]) : (dim_j + bMat.shape[1] + lMat.shape[1]),
                 ] = lMat
             else:
-                fMat = self.subMats.createForwardInhomMatrix(i, i + 1)
-                bMat = self.subMats.createBackwardInhomMatrix(i, i - 1)
+                fMat = self.subMats.createForwardInhomMatrix(i)
+                bMat = self.subMats.createBackwardInhomMatrix(i)
                 lMat = self.subMats.createLocalInhomMatrix(i, fMat, bMat)
 
                 boundMat[
@@ -607,16 +648,24 @@ class model:
 
         return boundMat
 
-    def __powerMethod(self, Q: np.array) -> np.array:
+    def __powerMethod(self, Q: np.array, maxIter: int = 100000) -> np.array:
         """
         Returns the stationary distribution of a generator, computed by the power
-        method.
+        method on the uniformized chain, starting from the uniform distribution.
+        The iterations stop when the change in the distribution (the sum of the
+        absolute changes) is below eps, and so is the distance to the limit,
+        estimated from the rate at which the changes shrink.
 
         Args:
             Q (np.array): The generator (matrix).
+            maxIter (int, default=100000): The maximum number of iterations.
 
         Returns:
             np.array: The stationary distribution (column vector).
+
+        Raises:
+            RuntimeError: If the power method does not converge within maxIter
+                iterations.
         """
 
         # create the P matrix
@@ -626,21 +675,33 @@ class model:
         P = Q * deltat + np.identity(Q.shape[0])
         Pt = np.transpose(P)
 
-        # initialize with random solution
-        pi = np.random.rand(Q.shape[0], 1)
-        sm = np.sum(pi, axis=0)
-        pi_new = pi / sm
+        # initialize with the uniform distribution
+        pi_new = np.full((Q.shape[0], 1), 1 / Q.shape[0])
 
-        diff = 1
-        while diff > self.eps:
+        diff = np.inf
+        dist = np.inf
+        nIter = 0
+        while not (diff <= self.eps and dist <= self.eps):
+            nIter += 1
+            if nIter > maxIter:
+                raise RuntimeError(
+                    f"The power method did not converge within {maxIter} iterations."
+                )
             pi_old = np.copy(pi_new)
             # update
             pi_new = np.matmul(Pt, pi_old)
             # normalize
             sm = np.sum(pi_new, axis=0)
             pi_new = pi_new / sm
-            # evaluate convergence
-            diff = np.max(np.abs(pi_new - pi_old) / pi_new)
+            # evaluate convergence: the change, and the distance to the limit
+            # estimated as diff r / (1 - r), where r is the ratio of the changes
+            diffOld = diff
+            diff = np.sum(np.abs(pi_new - pi_old))
+            if diff == 0:
+                dist = 0.0
+            else:
+                ratio = diff / diffOld
+                dist = diff * ratio / (1 - ratio) if ratio < 1 else np.inf
 
         return pi_new
 
@@ -681,24 +742,29 @@ class model:
 
         return pi
 
-    def __actualWaitDist(self, t: float) -> float:
+    def __actualWaitDist(self, t: float, maxLevels: int = 100000) -> float:
         """
         Returns the probability that an arriving customer waits longer than t units
         of time.
 
         Args:
             t (float): The time.
+            maxLevels (int, default=100000): The maximum number of levels added.
 
         Returns:
             float: The probability of waiting longer than t.
+
+        Raises:
+            RuntimeError: If the probability left out is not below a tenth of eps
+                within maxLevels levels.
         """
 
         # fundamental parameters
         pw = self.probWait(type="actual")
 
         # construct QBD observed by arriving customers that have to wait
-        gamma_s = np.matrix([[1.0]])
-        T_s = np.matrix([[-1]])
+        gamma_s = np.array([[1.0]])
+        T_s = np.array([[-1.0]])
         queue_s = Queue(
             gamma_s,
             T_s,
@@ -711,8 +777,8 @@ class model:
         ls = LocalStateSpace(queue_s)
         ls.generateStateSpace(queue_s.servers)
         subMats_s.createForwardMatrix(ls)
-        subMats_s.createBackwardMatrix(ls)
-        subMats_s.createLocalMatrix(ls)
+        subMats_s.createBackwardMatrix()
+        subMats_s.createLocalMatrix()
         lMat = subMats_s.localMat + np.diag(np.sum(subMats_s.forwardMat, axis=1))
         bMat = subMats_s.backwardMat
         nSerStates = lMat.shape[0]
@@ -723,6 +789,11 @@ class model:
         ct = self.queue.servers - 1
         while (pw - cm) > 0.1 * self.eps:
             ct += 1
+            if ct - self.queue.servers >= maxLevels:
+                raise RuntimeError(
+                    "The brute method did not reach the tolerance within "
+                    f"{maxLevels} levels."
+                )
             cm += np.sum(self.__arrivalEpochDist(ct))
 
         y = np.zeros((1, (ct - self.queue.servers + 1) * nSerStates))
@@ -732,19 +803,24 @@ class model:
             z += nSerStates
 
         # employ uniformization
-        uni = BlockUniformization(bMat, lMat)
+        uni = BlockUniformization(bMat, lMat, eps=self.eps)
         return uni.run(y, t)
 
-    def __virtualWaitDist(self, t: float) -> float:
+    def __virtualWaitDist(self, t: float, maxLevels: int = 100000) -> float:
         """
         Returns the probability that a Poisson arrival waits longer than t units of
         time.
 
         Args:
             t (float): The time.
+            maxLevels (int, default=100000): The maximum number of levels added.
 
         Returns:
             float: The probability of waiting longer than t.
+
+        Raises:
+            RuntimeError: If the probability left out is not below a tenth of eps
+                within maxLevels levels.
         """
 
         # fundamental parameters
@@ -756,8 +832,8 @@ class model:
         pw = self.probWait(type="virtual")
 
         # construct QBD observed by arriving customers that have to wait
-        gamma_s = np.matrix([[1.0]])
-        T_s = np.matrix([[-1]])
+        gamma_s = np.array([[1.0]])
+        T_s = np.array([[-1.0]])
         queue_s = Queue(
             gamma_s,
             T_s,
@@ -770,8 +846,8 @@ class model:
         ls = LocalStateSpace(queue_s)
         ls.generateStateSpace(queue_s.servers)
         subMats_s.createForwardMatrix(ls)
-        subMats_s.createBackwardMatrix(ls)
-        subMats_s.createLocalMatrix(ls)
+        subMats_s.createBackwardMatrix()
+        subMats_s.createLocalMatrix()
         lMat = subMats_s.localMat + np.diag(np.sum(subMats_s.forwardMat, axis=1))
         bMat = subMats_s.backwardMat
         nSerStates = lMat.shape[0]
@@ -782,6 +858,11 @@ class model:
         ct = self.queue.servers - 1
         while (pw - cm) > 0.1 * self.eps:
             ct += 1
+            if ct - self.queue.servers >= maxLevels:
+                raise RuntimeError(
+                    "The brute method did not reach the tolerance within "
+                    f"{maxLevels} levels."
+                )
             locStateDist = np.matmul(
                 xc,
                 np.linalg.matrix_power(
@@ -816,7 +897,7 @@ class model:
             z += nSerStates
 
         # employ uniformization
-        uni = BlockUniformization(bMat, lMat)
+        uni = BlockUniformization(bMat, lMat, eps=self.eps)
         return uni.run(y, t)
 
     def __allBusyMatrices(self) -> tuple:
@@ -947,7 +1028,9 @@ class model:
             }
         return self.waitPH[type]
 
-    def __ramaswamiWaitDist(self, t: float, type: str) -> float:
+    def __ramaswamiWaitDist(
+        self, t: float, type: str, maxTerms: int = 1000000
+    ) -> float:
         """
         Returns the probability of waiting longer than t units of time, evaluated by
         uniformization of the service process while all servers are busy:
@@ -965,9 +1048,14 @@ class model:
             t (float): The time.
             type (str): "actual" for the waiting time of arriving customers, or
                 "virtual" for that of Poisson arrivals.
+            maxTerms (int, default=1000000): The maximum number of terms in the
+                series.
 
         Returns:
             float: The probability of waiting longer than t.
+
+        Raises:
+            RuntimeError: If d_n is not below a tenth of eps within maxTerms terms.
 
         References:
             Ramaswami, V., & Lucantoni, D. M. (1985). Algorithms for the
@@ -992,7 +1080,7 @@ class model:
                     np.asarray(self.queue.arrivalExitRates, dtype=float)
                     / self.arrivalRate
                 )
-            elif type == "virtual":
+            else:
                 weights = np.ones((self.queue.nPhasesArrival(), 1))
             H = np.kron(weights, identS)
 
@@ -1000,6 +1088,11 @@ class model:
             e = np.ones(nSerStates)
             d = [np.matmul(np.matmul(left, H), e).item()]
             while d[-1] > 0.1 * self.eps:
+                if len(d) >= maxTerms:
+                    raise RuntimeError(
+                        "The uniformization series did not reach the tolerance "
+                        f"within {maxTerms} terms."
+                    )
                 H = np.matmul(H, P) + np.matmul(np.matmul(R, H), P0)
                 d.append(np.matmul(np.matmul(left, H), e).item())
             self.uniformizationTerms[type] = (theta, np.array(d))
@@ -1009,107 +1102,134 @@ class model:
             return d[0]
         return np.sum(d * poisson.pmf(np.arange(d.size), theta * t))
 
-    def __fixVector(self, vec: np.array) -> np.array:
+    def __fixVector(self, vec: np.array, name: str) -> np.array:
         """
-        Converts an input vector to a NumPy row vector.
+        Converts an input vector to a NumPy row vector of floats.
 
         Args:
-            vec (np.array): The vector, as a list of floats or a NumPy array/matrix.
+            vec (np.array): The vector, as a list or a NumPy array/matrix with one
+                row or one column.
+            name (str): The name of the input, used in the error messages.
 
         Returns:
-            np.array: The row vector, or NaN if the input is infeasible.
-        """
-        if isinstance(vec, np.ndarray) and vec.ndim == 1:
-            return np.matrix(vec)
-        elif isinstance(vec, list) and len(vec) >= 1 and isinstance(vec[0], float):
-            return np.matrix(np.array(vec))
-        elif isinstance(vec, np.matrix) and vec.shape[0] > 1 and vec.shape[1] == 1:
-            return vec.T
-        elif isinstance(vec, np.matrix) and vec.shape[0] == 1 and vec.shape[1] >= 1:
-            return vec
-        else:
-            print("Error: Infeasible input vector")
-            return float("nan")
+            np.array: The row vector (2-D array with one row).
 
-    def __fixMatrix(self, mat: np.array) -> np.array:
+        Raises:
+            ValueError: If the input is not a non-empty vector of finite numbers.
         """
-        Converts an input matrix to a NumPy matrix.
+        try:
+            vec = np.array(vec, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be a vector of numbers.") from None
+        if vec.ndim not in (1, 2) or (vec.ndim == 2 and 1 not in vec.shape):
+            raise ValueError(
+                f"{name} must be a vector (one row or one column), not of shape "
+                f"{vec.shape}."
+            )
+        if vec.size == 0 or not np.all(np.isfinite(vec)):
+            raise ValueError(f"{name} must hold one or more finite numbers.")
+        return vec.reshape(1, -1)
+
+    def __fixMatrix(self, mat: np.array, name: str) -> np.array:
+        """
+        Converts an input matrix to a square NumPy array of floats.
 
         Args:
             mat (np.array): The matrix, as a list of lists or a NumPy array/matrix.
+            name (str): The name of the input, used in the error messages.
 
         Returns:
-            np.array: The matrix, or NaN if the input is infeasible.
-        """
-        if isinstance(mat, np.ndarray) and mat.ndim == 2:
-            return np.matrix(mat)
-        elif (
-            isinstance(mat, list)
-            and len(mat) >= 1
-            and not isinstance(mat[0], int)
-            and not isinstance(mat[0], float)
-            and len(mat[0]) >= 1
-        ):
-            return np.matrix(np.array(mat))
-        elif isinstance(mat, np.matrix) and mat.shape[0] == mat.shape[1]:
-            return mat
-        else:
-            print("Error: Infeasible input matrix")
-            return float("nan")
+            np.array: The matrix (2-D array).
 
-    def __fixScalar(self, n: int) -> int:
+        Raises:
+            ValueError: If the input is not a non-empty square matrix of finite
+                numbers.
         """
-        Checks that an input scalar is a positive integer. A float is converted to
-        an integer with a warning.
+        try:
+            mat = np.array(mat, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name} must be a matrix of numbers.") from None
+        if mat.ndim != 2 or mat.shape[0] != mat.shape[1]:
+            raise ValueError(
+                f"{name} must be a square matrix, not of shape {mat.shape}."
+            )
+        if mat.size == 0 or not np.all(np.isfinite(mat)):
+            raise ValueError(f"{name} must hold one or more finite numbers.")
+        return mat
+
+    def __fixScalar(self, n: int, name: str, minimum: int) -> int:
+        """
+        Converts an input scalar to an integer of at least minimum. A float is
+        accepted if it is a whole number.
 
         Args:
             n (int): The scalar.
+            name (str): The name of the input, used in the error messages.
+            minimum (int): The smallest value allowed.
 
         Returns:
-            int: The scalar, or NaN if the input is infeasible.
-        """
-        if isinstance(n, float):
-            n = int(n)
-            print("Warning: Possibly lossy conversion from 'float' to 'int'.")
-        elif not isinstance(n, int):
-            print("Error: Infeasible input scalar.")
-            return float("nan")
-        if n <= 0:
-            print("Error: Infeasible input scalar.")
-            return float("nan")
-        return n
+            int: The scalar.
 
-    def feasibleParameters(self, dist: np.array, gen: np.array) -> bool:
+        Raises:
+            TypeError: If the input is not a number.
+            ValueError: If the input is not a whole number of at least minimum.
+        """
+        if isinstance(n, bool) or not isinstance(n, numbers.Real):
+            raise TypeError(f"{name} must be an integer, not {n.__class__.__name__}.")
+        if not float(n).is_integer() or n < minimum:
+            raise ValueError(
+                f"{name} must be an integer of at least {minimum}, not {n!r}."
+            )
+        return int(n)
+
+    def __checkPhaseType(self, dist: np.array, gen: np.array, name: str) -> None:
         """
         Checks that an initial distribution and a phase-type generator define a
-        feasible phase-type distribution.
+        phase-type distribution: the initial distribution is non-negative and sums
+        to one (within 1e-9), the off-diagonal elements of the generator are
+        non-negative, its diagonal elements are negative, its rows sum to at most
+        zero (within 1e-12 times the diagonal element, for rounding), and every
+        phase can reach absorption (so the generator is non-singular).
 
         Args:
             dist (np.array): The initial distribution (row vector).
             gen (np.array): The phase-type generator (matrix).
+            name (str): The name of the distribution, used in the error messages.
 
         Returns:
-            bool: True if feasible; otherwise False.
+            None
+
+        Raises:
+            ValueError: If the parameters do not define a phase-type distribution.
         """
-        if np.any(np.isnan(dist)) or np.any(np.isnan(gen)):
-            return False
-        if gen.shape[0] != gen.shape[1]:
-            print(
-                "Error: In the PH generators, the number of rows must equal the number of columns."
+        if dist.shape[1] != gen.shape[0]:
+            raise ValueError(
+                f"The {name} initial distribution has {dist.shape[1]} elements, "
+                f"but the {name} generator has {gen.shape[0]} rows and columns."
             )
-            return False
-        elif dist.shape[1] != gen.shape[0]:
-            print(
-                "Error: The number of elements in the initial distribution must equal the number of rows and columns in the corresponding PH generator."
+        if np.any(dist < 0) or abs(np.sum(dist) - 1) > 1e-9:
+            raise ValueError(
+                f"The {name} initial distribution must be non-negative and sum to one."
             )
-            return False
-        exvec = -np.sum(gen, axis=1)
-        v = np.asarray(exvec).flatten()
-        if np.any(v < 0) or np.sum(exvec) == 0:
-            print("Error: Infeasible PH generator.")
-            return False
-        sm = np.sum(dist)
-        if sm > 1 or sm < 0:
-            print("Error: Infeasible initial distribution.")
-            return False
-        return True
+        offDiagonal = gen - np.diag(np.diag(gen))
+        exitRates = -np.sum(gen, axis=1)
+        # rounding error allowed in the row sums
+        tolerance = 1e-12 * np.abs(np.diag(gen))
+        if (
+            np.any(offDiagonal < 0)
+            or np.any(np.diag(gen) >= 0)
+            or np.any(exitRates < -tolerance)
+        ):
+            raise ValueError(
+                f"The {name} generator must have non-negative off-diagonal elements, "
+                "negative diagonal elements and rows summing to at most zero."
+            )
+        # the phases that can reach absorption, directly or through other phases
+        absorbing = exitRates > tolerance
+        for _ in range(gen.shape[0]):
+            absorbing = absorbing | np.any((offDiagonal > 0) & absorbing, axis=1)
+        if not np.all(absorbing):
+            raise ValueError(
+                f"Every phase of the {name} generator must be able to reach "
+                "absorption."
+            )
