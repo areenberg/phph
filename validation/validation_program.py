@@ -32,24 +32,24 @@ servers = 15
 #Arrival parameters
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[1.0,0.0,0.0,0.0,0.0]])
+arrivalInitDistribution = np.array([[1.0,0.0,0.0,0.0,0.0]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-0.9*servers*5,0.9*servers*5,0.0,0.0,0.0],
-                              [0.0,-0.9*servers*5,0.9*servers*5,0.0,0.0],
-                              [0.0,0.0,-0.9*servers*5,0.9*servers*5,0.0],
-                              [0.0,0.0,0.0,-0.9*servers*5,0.9*servers*5],
-                              [0.0,0.0,0.0,0.0,-0.9*servers*5]])
+arrivalGenerator = np.array([[-0.9*servers*5,0.9*servers*5,0.0,0.0,0.0],
+                             [0.0,-0.9*servers*5,0.9*servers*5,0.0,0.0],
+                             [0.0,0.0,-0.9*servers*5,0.9*servers*5,0.0],
+                             [0.0,0.0,0.0,-0.9*servers*5,0.9*servers*5],
+                             [0.0,0.0,0.0,0.0,-0.9*servers*5]])
 
 #Service parameters
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(24+math.sqrt(468))/54,
-                                      1-((24+math.sqrt(468))/54)]])
+serviceInitDistribution = np.array([[(24+math.sqrt(468))/54,
+                                     1-((24+math.sqrt(468))/54)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-3*serviceInitDistribution[0, 0],0.0],
-                              [0.0,-1.5*serviceInitDistribution[0, 1]]])
+serviceGenerator = np.array([[-3*serviceInitDistribution[0, 0],0.0],
+                             [0.0,-1.5*serviceInitDistribution[0, 1]]])
 
 #Create the model
 mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
@@ -92,21 +92,21 @@ servers = 15
 #Arrival parameters
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[1.0,0.0]])
+arrivalInitDistribution = np.array([[1.0,0.0]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-0.9*servers*2,0.9*servers*2],
-                              [0.0,-0.9*servers*2]])
+arrivalGenerator = np.array([[-0.9*servers*2,0.9*servers*2],
+                             [0.0,-0.9*servers*2]])
 
 #Service parameters
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(24+math.sqrt(468))/54,
-                                      1-((24+math.sqrt(468))/54)]])
+serviceInitDistribution = np.array([[(24+math.sqrt(468))/54,
+                                     1-((24+math.sqrt(468))/54)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-3*serviceInitDistribution[0, 0],0.0],
-                              [0.0,-1.5*serviceInitDistribution[0, 1]]])
+serviceGenerator = np.array([[-3*serviceInitDistribution[0, 0],0.0],
+                             [0.0,-1.5*serviceInitDistribution[0, 1]]])
 
 #Create the model
 mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
@@ -149,20 +149,20 @@ servers = 15
 #Arrival parameters
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[1.0]])
+arrivalInitDistribution = np.array([[1.0]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-0.9*servers]])
+arrivalGenerator = np.array([[-0.9*servers]])
 
 #Service parameters
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(24+math.sqrt(468))/54,
-                                      1-((24+math.sqrt(468))/54)]])
+serviceInitDistribution = np.array([[(24+math.sqrt(468))/54,
+                                     1-((24+math.sqrt(468))/54)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-3*serviceInitDistribution[0, 0],0.0],
-                              [0.0,-1.5*serviceInitDistribution[0, 1]]])
+serviceGenerator = np.array([[-3*serviceInitDistribution[0, 0],0.0],
+                             [0.0,-1.5*serviceInitDistribution[0, 1]]])
 
 #Create the model
 mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
@@ -205,22 +205,22 @@ servers = 15
 #Arrival parameters
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[0.90824829,1-0.90824829]])
+arrivalInitDistribution = np.array([[0.90824829,1-0.90824829]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-24.52270384,0.0],
-                              [0.0,-2.477296157]])
+arrivalGenerator = np.array([[-24.52270384,0.0],
+                             [0.0,-2.477296157]])
 
 
 #Service parameters
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(24+math.sqrt(468))/54,
-                                      1-((24+math.sqrt(468))/54)]])
+serviceInitDistribution = np.array([[(24+math.sqrt(468))/54,
+                                     1-((24+math.sqrt(468))/54)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-3*serviceInitDistribution[0, 0],0.0],
-                              [0.0,-1.5*serviceInitDistribution[0, 1]]])
+serviceGenerator = np.array([[-3*serviceInitDistribution[0, 0],0.0],
+                             [0.0,-1.5*serviceInitDistribution[0, 1]]])
 
 #Create the model
 mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
