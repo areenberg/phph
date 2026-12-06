@@ -36,7 +36,7 @@ servers = 5
 #ARRIVAL PARAMETERS - Example of Erlang distribution
 
 #Initial distribution
-arrivalInitDistribution = np.array([[1,0]])
+arrivalInitDistribution = np.array([1,0])
 
 #Phase-type generator
 arrivalGenerator = np.array([[-12,12],
@@ -45,7 +45,7 @@ arrivalGenerator = np.array([[-12,12],
 #SERVICE PARAMETERS - Example of hyper-exponential distribution
 
 #Initial distribution
-serviceInitDistribution = np.array([[(1/3),(1/2),(1/6)]])
+serviceInitDistribution = np.array([(1/3),(1/2),(1/6)])
 
 #Phase-type generator
 serviceGenerator = np.array([[-2,0,0],
@@ -92,9 +92,9 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
                  servers)
 ```
 
-* `arrivalInitDistribution` is a NumPy array (row vector) defining the initial distribution of the PH distribution associated with **arrivals**.
+* `arrivalInitDistribution` is a NumPy array defining the initial distribution of the PH distribution associated with **arrivals**.
 * `arrivalGenerator` is a square NumPy array defining the PH generator of the distribution associated with **arrivals**.
-* `serviceInitDistribution` is a NumPy array (row vector) defining the initial distribution of the PH distribution associated with **services**.
+* `serviceInitDistribution` is a NumPy array defining the initial distribution of the PH distribution associated with **services**.
 * `serviceGenerator` is a square NumPy array defining the PH generator of the distribution associated with **services**.
 * `servers` is a non-zero positive integer and defines the number of servers in the queueing system.
 

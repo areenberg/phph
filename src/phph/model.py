@@ -32,12 +32,11 @@ class model:
 
         Args:
             arrivalInitDistribution (np.array): Initial distribution of the
-                inter-arrival time distribution (row vector). A list or NumPy
-                array/matrix.
+                inter-arrival time distribution. A list or NumPy array/matrix.
             arrivalGenerator (np.array): Phase-type generator of the inter-arrival
                 time distribution (matrix). A list of lists or NumPy array/matrix.
             serviceInitDistribution (np.array): Initial distribution of the service
-                time distribution (row vector). A list or NumPy array/matrix.
+                time distribution. A list or NumPy array/matrix.
             serviceGenerator (np.array): Phase-type generator of the service time
                 distribution (matrix). A list of lists or NumPy array/matrix.
             servers (int): The number of servers.

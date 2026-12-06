@@ -22,7 +22,7 @@ servers = 5
 #ARRIVAL PARAMETERS
 
 #Initial distribution
-arrivalInitDistribution = np.array([[1,0]])
+arrivalInitDistribution = np.array([1,0])
 
 #Phase-type generator
 arrivalGenerator = np.array([[-12,12],
@@ -31,7 +31,7 @@ arrivalGenerator = np.array([[-12,12],
 #SERVICE PARAMETERS
 
 #Initial distribution
-serviceInitDistribution = np.array([[(1/3),(1/2),(1/6)]])
+serviceInitDistribution = np.array([(1/3),(1/2),(1/6)])
 
 #Phase-type generator
 serviceGenerator = np.array([[-2,0,0],
