@@ -56,6 +56,19 @@ def meanOccupancyMMC(arrivalRate,serviceRate,servers):
     #expected occupancy of the M/M/c queue
     return arrivalRate*(meanWaitingTimeMMC(arrivalRate,serviceRate,servers)+(1/serviceRate))
 
+def waitMomentMMC(arrivalRate,serviceRate,servers,k):
+    #k'th moment of the waiting time in the M/M/c queue (the waiting time is zero,
+    #or else exponential with rate servers*serviceRate-arrivalRate)
+    rate = servers*serviceRate-arrivalRate
+    return waitDistMMC(arrivalRate,serviceRate,servers,0)*math.factorial(k)/math.pow(rate,k)
+
+def waitMGFMMC(arrivalRate,serviceRate,servers,s):
+    #moment generating function of the waiting time in the M/M/c queue, for s
+    #below servers*serviceRate-arrivalRate
+    rate = servers*serviceRate-arrivalRate
+    probWait = waitDistMMC(arrivalRate,serviceRate,servers,0)
+    return 1-probWait+probWait*rate/(rate-s)
+
 def waitDistMMC(arrivalRate,serviceRate,servers,t):
     #probability that an arriving customer has to wait
     #more than t units of time
@@ -143,6 +156,30 @@ for method in ("asmussen","ramaswami","brute"):
     for waitType in ("actual","virtual"):
         diffWaitMethods.append(abs(mdl.waitDist(1,type=waitType,method=method)-waitDistMMC(3,1,servers,1)))
 print(np.max(diffWaitMethods))
+
+#E[W^k] for k up to 4, E[W], Var[W] and E[exp(sW)] at s=-1, 1 and 1.5 (below the
+#decay rate of 2) difference for each method and both types, largest
+diffWaitMoments = []
+for waitType in ("actual","virtual"):
+    diffWaitMoments.append(abs(mdl.meanWaitingTime(type=waitType,method="little")-meanWaitingTimeMMC(3,1,servers)))
+for method in ("asmussen","ramaswami"):
+    for waitType in ("actual","virtual"):
+        for k in range(1,5):
+            diffWaitMoments.append(abs(mdl.waitMoment(k,type=waitType,method=method)-waitMomentMMC(3,1,servers,k)))
+        diffWaitMoments.append(abs(mdl.meanWaitingTime(type=waitType,method=method)-meanWaitingTimeMMC(3,1,servers)))
+        diffWaitMoments.append(abs(mdl.varWaitingTime(type=waitType,method=method)-(waitMomentMMC(3,1,servers,2)-waitMomentMMC(3,1,servers,1)**2)))
+        for s in (-1,1,1.5):
+            diffWaitMoments.append(abs(mdl.waitMGF(s,type=waitType,method=method)-waitMGFMMC(3,1,servers,s)))
+print(np.max(diffWaitMoments))
+
+#E[exp(sW)] close to the decay rate, at s=1.98, where the series of ramaswami needs
+#about 90,000 terms and is rescaled, relative difference for both methods and both
+#types, largest
+diffMGFDecay = []
+for method in ("asmussen","ramaswami"):
+    for waitType in ("actual","virtual"):
+        diffMGFDecay.append(abs(mdl.waitMGF(1.98,type=waitType,method=method)/waitMGFMMC(3,1,servers,1.98)-1))
+print(np.max(diffMGFDecay))
 
 #Parameters of the waiting time distribution, P(W>0) and E[W] difference, largest
 initDist, phGen = mdl.waitDistParameters()
@@ -312,6 +349,20 @@ errorCases = (
     (TypeError, lambda: mdlErrors.waitDist("1")),
     (ValueError, lambda: mdlErrors.waitDistParameters(type="unknown")),
     (ValueError, lambda: mdlErrors.meanWaitingTime(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanWaitingTime(method="unknown")),
+    (ValueError, lambda: mdlErrors.varWaitingTime(type="unknown")),
+    (ValueError, lambda: mdlErrors.varWaitingTime(method="brute")),
+    (ValueError, lambda: mdlErrors.waitMoment(0)),
+    (ValueError, lambda: mdlErrors.waitMoment(1.5)),
+    (TypeError, lambda: mdlErrors.waitMoment("1")),
+    (ValueError, lambda: mdlErrors.waitMoment(1,type="unknown")),
+    (ValueError, lambda: mdlErrors.waitMoment(1,method="unknown")),
+    (ValueError, lambda: mdlErrors.waitMGF(2.5)),
+    (ValueError, lambda: mdlErrors.waitMGF(2.5,method="ramaswami")),
+    (ValueError, lambda: mdlErrors.waitMGF(float("inf"))),
+    (TypeError, lambda: mdlErrors.waitMGF("1")),
+    (ValueError, lambda: mdlErrors.waitMGF(1,type="unknown")),
+    (ValueError, lambda: mdlErrors.waitMGF(1,method="unknown")),
     (ValueError, lambda: mdlErrors.meanResponse(type="unknown")),
     (ValueError, lambda: mdlErrors.meanOccupancy(type="unknown")),
     (ValueError, lambda: mdlErrors.meanQueueLength(type="unknown")),
@@ -324,13 +375,14 @@ errorCases = (
     #the series of ramaswami and the levels of brute are capped (private methods,
     #called with a cap too small for the tolerance)
     (RuntimeError, lambda: mdlErrors._model__ramaswamiWaitDist(1,"actual",maxTerms=5)),
+    (RuntimeError, lambda: mdlErrors._model__ramaswamiSum("actual",2,1.0,maxTerms=5)),
     (RuntimeError, lambda: mdlErrors._model__actualWaitDist(1,maxLevels=5)),
     (RuntimeError, lambda: mdlErrors._model__virtualWaitDist(1,maxLevels=5)),
 )
 missingErrors = [k for k, (exception, function) in enumerate(errorCases) if not raisesError(exception,function)]
 print(missingErrors)
 
-if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffMeanTypes),9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffProbK),9)!=0.0 or np.round(np.max(diffUnvisited),9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or np.round(diffParameterOrder,9)!=0.0 or np.round(np.max(diffInputs),9)!=0.0 or not diffBruteEps<=1e-12 or missingParameters or wrongFeasible or missingErrors:
+if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffMeanTypes),9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(np.max(diffWaitMoments),9)!=0.0 or np.round(np.max(diffMGFDecay),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffProbK),9)!=0.0 or np.round(np.max(diffUnvisited),9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0 or np.round(diffParameterOrder,9)!=0.0 or np.round(np.max(diffInputs),9)!=0.0 or not diffBruteEps<=1e-12 or missingParameters or wrongFeasible or missingErrors:
     sys.exit("Validation test failed. The metrics could not be replicated.")
 else:
     print("queue_test passed!")

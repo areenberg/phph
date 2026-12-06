@@ -6,7 +6,9 @@ with a simulation of the same queues. Means and probabilities are compared using
 and the distributions of the waiting time and the number of customers using chi-square tests.
 The three methods of waitDist must also agree, and so must the methods deriving Neuts' matrix and
 the boundary probabilities. The parameters of the waiting time distribution must define a phase-type
-distribution with the probability of waiting and the mean waiting time.
+distribution with the probability of waiting and the mean waiting time, and the methods asmussen and
+ramaswami must agree on the moments and the moment generating function of the waiting time, also when
+they are the first methods called on a new model.
 """
 
 #--------------------------------
@@ -14,7 +16,9 @@ distribution with the probability of waiting and the mean waiting time.
 #--------------------------------
 
 import os
+import io
 import sys
+import contextlib
 import numpy as np
 from scipy.stats import f, t
 
@@ -71,6 +75,15 @@ parameterTol = 1e-8
 #leave out probability below a tenth of the model's eps of 1e-9)
 waitMethods = ("asmussen", "ramaswami", "brute")
 methodTol = 1e-8
+
+#Moments of the waiting time and points of its moment generating function (as
+#fractions of the decay rate, and as negative multiples of 1/E[W|W>0]) compared
+#between the methods asmussen and ramaswami, relative to methodTol (largest
+#difference measured 1.7e-9 for E[W^4] and 1.0e-9 for the MGF at 3/4 of the decay
+#rate)
+momentOrders = (1, 2, 3)
+mgfFractions = (0.25, 0.5, 0.75)
+mgfMultiples = (-0.5, -2.0)
 
 #Combinations of the methods deriving Neuts' matrix and the boundary probabilities,
 #compared with the default (logred, rk), and the largest relative difference allowed.
@@ -132,11 +145,12 @@ queues = (
 #Checks per queue
 means = ("meanWaitingTime actual", "meanWaitingTime virtual", "meanResponse actual", "meanResponse virtual",
          "meanOccupancy actual", "meanOccupancy virtual", "meanQueueLength actual", "meanQueueLength virtual")
+secondMoments = ("waitMoment(2) actual", "waitMoment(2) virtual")
 probabilities = ("probWait actual", "probWait virtual", "probEmpty actual", "probEmpty virtual")
 distributions = ("waitDist actual", "waitDist virtual", "probK actual", "probK virtual")
 
 #Confidence level of each check
-nChecks = len(queues) * (len(means) + len(probabilities) + len(distributions))
+nChecks = len(queues) * (len(means) + len(secondMoments) + len(probabilities) + len(distributions))
 level = 1.0 - significance / nChecks
 
 #--------------------------------
@@ -387,6 +401,8 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
         "probWait virtual": metric(case, label, "probWait(type='virtual')", mdl.probWait, type="virtual"),
         "probEmpty actual": metric(case, label, "probEmpty(type='actual')", mdl.probEmpty, type="actual"),
         "probEmpty virtual": metric(case, label, "probEmpty(type='virtual')", mdl.probEmpty, type="virtual"),
+        "waitMoment(2) actual": metric(case, label, "waitMoment(2, type='actual')", mdl.waitMoment, 2, type="actual"),
+        "waitMoment(2) virtual": metric(case, label, "waitMoment(2, type='virtual')", mdl.waitMoment, 2, type="virtual"),
     })
 
     #The distribution observed by the customers must sum to one, P(K<C) + P(W>0) = 1
@@ -411,6 +427,45 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
         if not abs(phMean(initDist, phGen) - expected) <= parameterTol * expected:
             sys.exit("Validation test failed. Queue %d (%s): the mean of waitDistParameters(type='%s') is %.15g, not meanWaitingTime %.15g." % (case, label, waitType, phMean(initDist, phGen), expected))
 
+    #The moments, the variance and the moment generating function of the waiting time
+    #must agree between the methods asmussen and ramaswami. The decay rate of the
+    #waiting time is -max Re(eig(G)), where G is its generator
+    decayRate = -np.max(np.linalg.eigvals(mdl.waitDistParameters()[1]).real)
+    for waitType in ("actual", "virtual"):
+        conditional = theory["meanWaitingTime %s" % waitType] / theory["probWait %s" % waitType]
+        calls = [("waitMoment(%d, type='%s'" % (k, waitType), mdl.waitMoment, (k,)) for k in momentOrders]
+        calls += [("meanWaitingTime(type='%s'" % waitType, mdl.meanWaitingTime, ()),
+                  ("varWaitingTime(type='%s'" % waitType, mdl.varWaitingTime, ())]
+        calls += [("waitMGF(%.6g, type='%s'" % (point, waitType), mdl.waitMGF, (point,))
+                  for point in [fraction * decayRate for fraction in mgfFractions] + [multiple / conditional for multiple in mgfMultiples]]
+        for name, function, args in calls:
+            values = [metric(case, label, "%s, method='%s')" % (name, method), function, *args, type=waitType, method=method) for method in ("asmussen", "ramaswami")]
+            if not abs(values[1] - values[0]) <= methodTol * abs(values[0]):
+                sys.exit("Validation test failed. Queue %d (%s): %s) differs by %.3g (relative) between methods 'asmussen' and 'ramaswami'." % (case, label, name, abs(values[1] - values[0]) / abs(values[0])))
+
+    #Each of these methods must also work when it is the first one called on a new model,
+    #before waitDist or waitDistParameters has derived anything, and print nothing. It
+    #must give the same value as on the model above after waitDist, and so must waitDist
+    #called afterwards on the new model, at E[W] and far in the tail, at 20 E[W|W>0]
+    waitPoints = (theory["meanWaitingTime actual"], 20.0 * theory["meanWaitingTime actual"] / theory["probWait actual"])
+    for method in ("asmussen", "ramaswami"):
+        for waitType in ("actual", "virtual"):
+            for name, args in (("meanWaitingTime", ()), ("varWaitingTime", ()), ("waitMoment", (3,)), ("waitMGF", (0.5 * decayRate,))):
+                call = "%s(%stype='%s', method='%s')" % (name, "".join("%.6g, " % arg for arg in args), waitType, method)
+                try:
+                    mdlFirst = phph.model(arrInit, arrGen, serInit, serGen, servers)
+                except Exception as error:
+                    sys.exit("Validation test failed. Queue %d (%s): phph.model raised %s: %s" % (case, label, type(error).__name__, error))
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    first = metric(case, label, call, getattr(mdlFirst, name), *args, type=waitType, method=method)
+                    firstWait = [metric(case, label, "waitDist(%.6g) after %s" % (waitPoint, call), mdlFirst.waitDist, waitPoint, type=waitType, method=method) for waitPoint in waitPoints]
+                if output.getvalue() != "":
+                    sys.exit("Validation test failed. Queue %d (%s): %s on a new model printed %r." % (case, label, call, output.getvalue()))
+                waitValue = [metric(case, label, "waitDist(%.6g, type='%s', method='%s')" % (waitPoint, waitType, method), mdl.waitDist, waitPoint, type=waitType, method=method) for waitPoint in waitPoints]
+                if first != metric(case, label, call, getattr(mdl, name), *args, type=waitType, method=method) or firstWait != waitValue:
+                    sys.exit("Validation test failed. Queue %d (%s): %s, or waitDist after it, gives a different value when it is the first method called on a new model." % (case, label, call))
+
     #Simulate the queue
     horizons = phMean(arrInit, arrGen) * nWarmup * np.linspace(horizonStart, horizonEnd, nHorizons)
     wait, service, seen, hSeen, hQueue, hWait, windowOk, horizonsOk, coherent = simulateQueue(
@@ -433,13 +488,15 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
         "meanOccupancy virtual": np.mean(hSeen, axis=1),
         "meanQueueLength actual": np.mean(np.maximum(seen - servers, 0), axis=1),
         "meanQueueLength virtual": np.mean(hQueue, axis=1),
+        "waitMoment(2) actual": np.mean(wait**2, axis=1),
+        "waitMoment(2) virtual": np.mean(hWait**2, axis=1),
         "probWait actual": np.mean(wait > 0.0, axis=1),
         "probWait virtual": np.mean(hSeen >= servers, axis=1),
         "probEmpty actual": np.mean(seen == 0, axis=1),
         "probEmpty virtual": np.mean(hSeen == 0, axis=1),
     }
 
-    for name in means + probabilities:
+    for name in means + secondMoments + probabilities:
         lower, upper = meanInterval(perRun[name], level)
         if not lower <= theory[name] <= upper:
             sys.exit("Validation test failed. Queue %d (%s): %s is %.6g, outside the confidence interval (%.6g, %.6g)." % (case, label, name, theory[name], lower, upper))

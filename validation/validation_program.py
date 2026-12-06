@@ -63,6 +63,12 @@ print(mdl.meanWaitingTime())
 #phph: 0.895427
 #de Smit: 0.8943
 #Ramaswami & Lucantoni: 0.89540
+#Variance of the waiting time, Var[W] (actual)
+print(mdl.varWaitingTime())
+#phph: 2.396600
+#de Smit: 2.3966
+#Ramaswami & Lucantoni: NA
+
 
 #Probability of not waiting, P(W=0) (actual)
 print(1-mdl.probWait())
@@ -120,6 +126,12 @@ print(mdl.meanWaitingTime())
 #phph: 0.977745
 #de Smit: 0.9777
 #Ramaswami & Lucantoni: 0.97773  
+#Variance of the waiting time, Var[W] (actual)
+print(mdl.varWaitingTime())
+#phph: 2.716209
+#de Smit: 2.7162
+#Ramaswami & Lucantoni: NA
+
 
 #Probability of not waiting, P(W=0) (actual)
 print(1-mdl.probWait())
@@ -176,6 +188,12 @@ print(mdl.meanWaitingTime())
 #phph: 1.11609 
 #de Smit: 1.1161
 #Ramaswami & Lucantoni: 1.11606
+#Variance of the waiting time, Var[W] (actual)
+print(mdl.varWaitingTime())
+#phph: 3.291257
+#de Smit: 3.2913
+#Ramaswami & Lucantoni: NA
+
 
 #Probability of not waiting, P(W=0) (actual)
 print(1-mdl.probWait())
@@ -234,6 +252,12 @@ print(mdl.meanWaitingTime())
 #phph: 2.195077
 #de Smit: 2.1951
 #Ramaswami & Lucantoni: 2.19318  
+#Variance of the waiting time, Var[W] (actual)
+print(mdl.varWaitingTime())
+#phph: 9.441375
+#de Smit: 9.4414
+#Ramaswami & Lucantoni: NA
+
 
 #Probability of not waiting, P(W=0) (actual)
 print(1-mdl.probWait())

@@ -125,6 +125,7 @@ class model:
         # waiting time distributions, derived when first needed
         self.waitPH = None
         self.uniformizationTerms = {}
+        self.decayRate = None
 
     def meanQueueLength(self, type: str = "actual") -> float:
         """
@@ -155,28 +156,174 @@ class model:
         else:  # observed by Poisson arrivals
             return np.sum(levelSum)
 
-    def meanWaitingTime(self, type: str = "actual") -> float:
+    def meanWaitingTime(self, type: str = "actual", method: str = "little") -> float:
         """
         Returns the mean waiting time.
 
         Args:
             type (str, default="actual"): "actual" for the waiting time of arriving
                 customers, or "virtual" for that of Poisson arrivals.
+            method (str, default="little"): The algorithm. "little" applies Little's
+                law to the mean queue length, E[W] = E[Q]/lambda, for type="actual".
+                Little's law does not give the virtual waiting time, so for
+                type="virtual" "little" uses the phase-type distribution of the
+                waiting time, as "asmussen" does. "asmussen" (the phase-type
+                distribution of the waiting time) and "ramaswami" (the
+                uniformization series) are as in waitMoment.
 
         Returns:
             float: The mean waiting time.
 
         Raises:
-            ValueError: If type is unknown.
+            ValueError: If type or method is unknown.
+            RuntimeError: If the "ramaswami" method does not reach the tolerance.
         """
         self.__checkType(type)
-        if type == "actual":  # Little's law
-            meanWait = (
-                self.meanQueueLength(type="virtual") * self.queue.meanInterArrivalTime()
+        if method == "little":
+            if type == "actual":  # Little's law
+                return (
+                    self.meanQueueLength(type="virtual")
+                    * self.queue.meanInterArrivalTime()
+                )
+            method = "asmussen"
+        elif method not in ("asmussen", "ramaswami"):
+            raise ValueError(
+                "method must be 'little', 'asmussen' or 'ramaswami', not "
+                f"{method!r}."
             )
-            return meanWait
-        else:  # the mean of the phase-type distribution of the waiting time
-            return float(self.__waitDistPH("virtual").getmean())
+        return self.waitMoment(1, type=type, method=method)
+
+    def varWaitingTime(self, type: str = "actual", method: str = "asmussen") -> float:
+        """
+        Returns the variance of the waiting time.
+
+        Args:
+            type (str, default="actual"): "actual" for the waiting time of arriving
+                customers, or "virtual" for that of Poisson arrivals.
+            method (str, default="asmussen"): The algorithm, "asmussen" (the
+                phase-type distribution of the waiting time) or "ramaswami" (the
+                uniformization series). See waitMoment.
+
+        Returns:
+            float: The variance of the waiting time.
+
+        Raises:
+            ValueError: If type or method is unknown.
+            RuntimeError: If the "ramaswami" method does not reach the tolerance.
+        """
+        mean = self.waitMoment(1, type=type, method=method)
+        return self.waitMoment(2, type=type, method=method) - mean**2
+
+    def waitMoment(
+        self, k: int, type: str = "actual", method: str = "asmussen"
+    ) -> float:
+        """
+        Returns the k'th moment of the waiting time, E[W^k]. The atom at zero (no
+        waiting) contributes nothing.
+
+        Args:
+            k (int): The order of the moment, at least 1.
+            type (str, default="actual"): "actual" for the waiting time of arriving
+                customers, or "virtual" for that of Poisson arrivals.
+            method (str, default="asmussen"): The algorithm. "asmussen" uses the
+                phase-type distribution (a, G) of the waiting time (see
+                waitDistParameters): E[W^k] = k! a (-G)^-k e. "ramaswami" uses the
+                coefficients d_n of the uniformization series of waitDist:
+                E[W^k] = k theta^-k sum_n d_n (n+k-1)! / n!, with the series
+                extended until the part left out is below a tenth of eps relative
+                to the sum.
+
+        Returns:
+            float: The k'th moment of the waiting time.
+
+        Raises:
+            TypeError: If k is not a number.
+            ValueError: If k is not a whole number of at least 1, or type or
+                method is unknown.
+            RuntimeError: If the "ramaswami" method does not reach the tolerance.
+
+        References:
+            Ramaswami, V., & Lucantoni, D. M. (1985). Algorithms for the
+            multi-server queue with phase type service. Stochastic Models, 1(3),
+            393-417.
+        """
+        k = self.__fixScalar(k, "k", 1)
+        self.__checkType(type)
+        self.__checkWaitMethod(method)
+        if method == "asmussen":
+            initDist, phGen = self.waitDistParameters(type=type)
+            # k! (-G)^-k e, one factor at a time
+            moment = np.ones(phGen.shape[0])
+            for i in range(1, k + 1):
+                moment = i * np.linalg.solve(-phGen, moment)
+            return float(np.matmul(initDist, moment).item())
+        else:
+            theta = self.__ramaswamiSeries(type)["theta"]
+            return float(k * self.__ramaswamiSum(type, k, 1.0) / theta**k)
+
+    def waitMGF(
+        self, s: float, type: str = "actual", method: str = "asmussen"
+    ) -> float:
+        """
+        Returns the moment generating function of the waiting time, E[exp(sW)],
+        including the atom at zero. It is finite only for s below the decay rate
+        of the waiting time, -max Re(eig(G)), where G is the generator of the
+        phase-type distribution of the waiting time. Negative s gives the
+        Laplace-Stieltjes transform, E[exp(-uW)] with u = -s.
+
+        Args:
+            s (float): The argument, below the decay rate.
+            type (str, default="actual"): "actual" for the waiting time of arriving
+                customers, or "virtual" for that of Poisson arrivals.
+            method (str, default="asmussen"): The algorithm. "asmussen" uses the
+                phase-type distribution (a, G) of the waiting time:
+                E[exp(sW)] = 1 - a e + a (-sI - G)^-1 (-G e). "ramaswami" uses the
+                coefficients d_n of the uniformization series of waitDist:
+                E[exp(sW)] = 1 + s / (theta - s) sum_n d_n (theta / (theta - s))^n,
+                with the series extended until the part left out is below a tenth
+                of eps relative to the sum. The series converges slowly for s
+                close to the decay rate.
+
+        Returns:
+            float: The moment generating function at s.
+
+        Raises:
+            TypeError: If s is not a number.
+            ValueError: If s is not finite or not below the decay rate, or type or
+                method is unknown.
+            RuntimeError: If the "ramaswami" method does not reach the tolerance.
+
+        References:
+            Ramaswami, V., & Lucantoni, D. M. (1985). Algorithms for the
+            multi-server queue with phase type service. Stochastic Models, 1(3),
+            393-417.
+        """
+        self.__checkType(type)
+        self.__checkWaitMethod(method)
+        if isinstance(s, bool) or not isinstance(s, numbers.Real):
+            raise TypeError(f"s must be a number, not {s.__class__.__name__}.")
+        if not -math.inf < s < math.inf:
+            raise ValueError(f"s must be a finite number, not {s!r}.")
+        s = float(s)
+        decayRate = self.__waitDecayRate()
+        if not s < decayRate:
+            raise ValueError(
+                "s must be below the decay rate of the waiting time, "
+                f"{decayRate!r}, not {s!r}."
+            )
+        if method == "asmussen":
+            initDist, phGen = self.waitDistParameters(type=type)
+            nPhases = phGen.shape[0]
+            exitRates = -np.matmul(phGen, np.ones(nPhases))
+            transform = np.matmul(
+                initDist,
+                np.linalg.solve(-s * np.identity(nPhases) - phGen, exitRates),
+            )
+            return float(1 - np.sum(initDist) + transform.item())
+        else:
+            theta = self.__ramaswamiSeries(type)["theta"]
+            ratio = theta / (theta - s)
+            return float(1 + s / (theta - s) * self.__ramaswamiSum(type, 1, ratio))
 
     def meanOccupancy(self, type: str = "actual") -> float:
         """
@@ -396,6 +543,25 @@ class model:
         """
         if type not in ("actual", "virtual"):
             raise ValueError(f"type must be 'actual' or 'virtual', not {type!r}.")
+
+    def __checkWaitMethod(self, method: str) -> None:
+        """
+        Checks that the method of a moment of the waiting time is "asmussen" or
+        "ramaswami".
+
+        Args:
+            method (str): The method.
+
+        Returns:
+            None
+
+        Raises:
+            ValueError: If method is unknown.
+        """
+        if method not in ("asmussen", "ramaswami"):
+            raise ValueError(
+                f"method must be 'asmussen' or 'ramaswami', not {method!r}."
+            )
 
     def __arrivalEpochDist(self, k: int) -> np.array:
         """
@@ -1095,14 +1261,10 @@ class model:
         Returns the probability of waiting longer than t units of time, evaluated by
         uniformization of the service process while all servers are busy:
 
-            P(W>t) = sum_n d_n exp(-theta t) (theta t)^n / n!,
+            P(W>t) = sum_n d_n exp(-theta t) (theta t)^n / n!.
 
-        where d_n = x_c (I-R)^-1 H_n e, H_0 = F, H_{n+1} = H_n P + R H_n P0,
-        P = I + Sc/theta and P0 = Ac/theta. F weights the arrival phases by their
-        exit rates divided by the arrival rate ("actual") or by one ("virtual").
-        The coefficients d_n do not depend on t. They are derived, until d_n is
-        below a tenth of eps, the first time this method is called with a given
-        type, and are stored in the attribute uniformizationTerms.
+        The coefficients d_n are those of __ramaswamiSeries. The series is cut at
+        the first d_n below a tenth of eps.
 
         Args:
             t (float): The time.
@@ -1123,11 +1285,54 @@ class model:
             393-417.
         """
 
+        series = self.__ramaswamiSeries(type)
+        d = series["d"]
+        n = 0
+        while d[n] > 0.1 * self.eps:
+            n += 1
+            if n == len(d):
+                self.__extendRamaswamiSeries(series, maxTerms)
+        d = np.array(d[: n + 1])
+        if t == 0:
+            return d[0]
+        return np.sum(d * poisson.pmf(np.arange(d.size), series["theta"] * t))
+
+    def __ramaswamiSeries(self, type: str) -> dict:
+        """
+        Returns the uniformization series of the waiting time of the given type,
+        starting it the first time it is needed. While all servers are busy, the
+        service process is uniformized at rate theta, and
+
+            P(W>t) = sum_n d_n exp(-theta t) (theta t)^n / n!,
+
+        where d_n = x_c (I-R)^-1 H_n e, H_0 = F, H_{n+1} = H_n P + R H_n P0,
+        P = I + Sc/theta and P0 = Ac/theta. F weights the arrival phases by their
+        exit rates divided by the arrival rate ("actual") or by one ("virtual").
+        The coefficients d_n do not depend on t. The series is stored in the
+        attribute uniformizationTerms and extended by __extendRamaswamiSeries as far
+        as a calculation needs. Far out in the series, d_n falls below the smallest
+        floating-point number, so H_n is rescaled and log(d_n) is stored as well.
+
+        Args:
+            type (str): "actual" for the waiting time of arriving customers, or
+                "virtual" for that of Poisson arrivals.
+
+        Returns:
+            dict: The series: theta ("theta"), the coefficients derived so far
+                ("d") and their logarithms ("logd"), as lists, and the recursion:
+                the matrices "H" (rescaled), "P", "P0" and "left", and the
+                logarithm of the scale of H ("logScale").
+
+        References:
+            Ramaswami, V., & Lucantoni, D. M. (1985). Algorithms for the
+            multi-server queue with phase type service. Stochastic Models, 1(3),
+            393-417.
+        """
+
         if type not in self.uniformizationTerms:
             Sc, Ac = self.__allBusyMatrices()
             nSerStates = Sc.shape[0]
             identS = np.identity(nSerStates)
-            R = self.subMats.neutsMat
 
             # the uniformized all-busy service process
             theta = np.max(-np.diag(Sc))
@@ -1144,23 +1349,134 @@ class model:
                 weights = np.ones((self.queue.nPhasesArrival(), 1))
             H = np.kron(weights, identS)
 
+            # the level sums, x_c (I-R)^-1
             left = self.__levelSumDist()
-            e = np.ones(nSerStates)
-            d = [np.matmul(np.matmul(left, H), e).item()]
-            while d[-1] > 0.1 * self.eps:
-                if len(d) >= maxTerms:
-                    raise RuntimeError(
-                        "The uniformization series did not reach the tolerance "
-                        f"within {maxTerms} terms."
-                    )
-                H = np.matmul(H, P) + np.matmul(np.matmul(R, H), P0)
-                d.append(np.matmul(np.matmul(left, H), e).item())
-            self.uniformizationTerms[type] = (theta, np.array(d))
+            d0 = np.matmul(np.matmul(left, H), np.ones(nSerStates)).item()
+            self.uniformizationTerms[type] = {
+                "theta": theta,
+                "d": [d0],
+                "logd": [math.log(d0) if d0 > 0 else -math.inf],
+                "H": H,
+                "P": P,
+                "P0": P0,
+                "left": left,
+                "logScale": 0.0,
+            }
+        return self.uniformizationTerms[type]
 
-        theta, d = self.uniformizationTerms[type]
-        if t == 0:
-            return d[0]
-        return np.sum(d * poisson.pmf(np.arange(d.size), theta * t))
+    def __extendRamaswamiSeries(self, series: dict, maxTerms: int) -> None:
+        """
+        Derives the next coefficient d_n of a uniformization series and appends it
+        to the series (see __ramaswamiSeries).
+
+        Args:
+            series (dict): The series.
+            maxTerms (int): The maximum number of terms in the series.
+
+        Returns:
+            None
+
+        Raises:
+            RuntimeError: If the series already has maxTerms terms.
+        """
+        if len(series["d"]) >= maxTerms:
+            raise RuntimeError(
+                "The uniformization series did not reach the tolerance within "
+                f"{maxTerms} terms."
+            )
+        R = self.subMats.neutsMat
+        H = series["H"]
+        H = np.matmul(H, series["P"]) + np.matmul(np.matmul(R, H), series["P0"])
+        # rescale H before its elements fall below the smallest floating-point
+        # number
+        largest = np.max(H)
+        if 0 < largest < 1e-200:
+            H = H / largest
+            series["logScale"] += math.log(largest)
+        series["H"] = H
+        value = np.matmul(np.matmul(series["left"], H), np.ones(H.shape[1])).item()
+        if value > 0:
+            series["logd"].append(math.log(value) + series["logScale"])
+            series["d"].append(value * math.exp(series["logScale"]))
+        else:
+            series["logd"].append(-math.inf)
+            series["d"].append(0.0)
+
+    def __ramaswamiSum(
+        self, type: str, k: int, ratio: float, maxTerms: int = 1000000
+    ) -> float:
+        """
+        Returns the sum of the coefficients d_n of the uniformization series,
+        weighted by (n+k-1)!/n! ratio^n:
+
+            sum_n d_n (n+k-1)! / n! ratio^n,
+
+        which gives the k'th moment of the waiting time (ratio=1) and the moment
+        generating function (k=1). The sum stops once d_n is below a tenth of eps
+        and the terms have started to decrease, when the part left out, estimated
+        from the ratio q of the last two terms as term q/(1-q), is below a tenth of
+        eps relative to the sum.
+
+        Args:
+            type (str): "actual" for the waiting time of arriving customers, or
+                "virtual" for that of Poisson arrivals.
+            k (int): The order of the moment.
+            ratio (float): The ratio of the geometric weights.
+            maxTerms (int, default=1000000): The maximum number of terms in the
+                series.
+
+        Returns:
+            float: The weighted sum.
+
+        Raises:
+            RuntimeError: If the sum does not reach the tolerance within maxTerms
+                terms, or the terms grow beyond the largest floating-point number.
+        """
+
+        series = self.__ramaswamiSeries(type)
+        d = series["d"]
+        logd = series["logd"]
+        logRatio = math.log(ratio)
+        logWeight = math.lgamma(k)  # the weight of n=0 is (k-1)!
+        total = 0.0
+        previous = 0.0
+        n = 0
+        while True:
+            if n == len(d):
+                self.__extendRamaswamiSeries(series, maxTerms)
+            if n > 0:
+                logWeight += logRatio + math.log((n + k - 1) / n)
+            if logd[n] + logWeight > 700:
+                raise RuntimeError(
+                    "The terms of the uniformization series grow beyond the largest "
+                    "floating-point number."
+                )
+            term = math.exp(logd[n] + logWeight)
+            total += term
+            if d[n] <= 0.1 * self.eps:
+                if term == 0:
+                    return total
+                q = term / previous if previous > 0 else math.inf
+                if q < 1 and term * q / (1 - q) <= 0.1 * self.eps * total:
+                    return total
+            previous = term
+            n += 1
+
+    def __waitDecayRate(self) -> float:
+        """
+        Returns the decay rate of the waiting time, -max Re(eig(G)), where G is the
+        generator of its phase-type distribution (the same for both types). The
+        moment generating function of the waiting time is finite below the decay
+        rate. It is derived the first time it is needed and stored in the attribute
+        decayRate.
+
+        Returns:
+            float: The decay rate.
+        """
+        if self.decayRate is None:
+            phGen = self.waitDistParameters(type="actual")[1]
+            self.decayRate = float(-np.max(np.linalg.eigvals(phGen).real))
+        return self.decayRate
 
     def __fixVector(self, vec: np.array, name: str) -> np.array:
         """

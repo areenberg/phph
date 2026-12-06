@@ -100,7 +100,8 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 
 ## Performance metrics
 
-* `mdl.meanWaitingTime(type="actual")`. Returns the expected waiting time. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
+* `mdl.meanWaitingTime(type="actual",method="little")`. Returns the expected waiting time. Choose between `"actual"` (default) and `"virtual"` using the argument `type`, and between `"little"` (default, Little's law), `"asmussen"` and `"ramaswami"` using the argument `method`. Little's law only applies to `"actual"`, so for `"virtual"` the method `"little"` gives the same result as `"asmussen"`.
+* `mdl.varWaitingTime(type="actual",method="asmussen")`. Returns the variance of the waiting time. Choose between `"actual"` (default) and `"virtual"` using the argument `type`, and between `"asmussen"` (default) and `"ramaswami"` using the argument `method`.
 * `mdl.meanResponse(type="actual")`. Returns the expected total time in the system. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
 * `mdl.probWait(type="actual")`. Returns the probability of waiting. Choose between `"actual"` (default) and `"virtual"` using the argument `type`. 
 * `mdl.probEmpty(type="actual")`. Returns the probability that the system is empty. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
@@ -114,3 +115,5 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 * `mdl.localStateDist(k)`. Returns the local state distribution of level `k`.
 * `mdl.localState(k)`. Returns the definition of the local state space of level `k`.
 * `mdl.waitDistParameters(type="actual")`. Returns the parameters of the waiting time PH distribution. Note the initial distribution sums to the probability of waiting. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
+* `mdl.waitMoment(k,type="actual",method="asmussen")`. Returns the `k`th moment of the waiting time, E[W^k]. Choose between `"actual"` (default) and `"virtual"` using the argument `type`, and between `"asmussen"` (default) and `"ramaswami"` using the argument `method`.
+* `mdl.waitMGF(s,type="actual",method="asmussen")`. Returns the moment generating function of the waiting time, E[exp(sW)], for `s` below the decay rate of the waiting time distribution (negative `s` gives the Laplace-Stieltjes transform). Choose between `"actual"` (default) and `"virtual"` using the argument `type`, and between `"asmussen"` (default) and `"ramaswami"` using the argument `method`.
