@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/areenberg/phph/main/images/phph_logo_dark.png">
-  <img src="https://raw.githubusercontent.com/areenberg/phph/main/images/phph_logo.png" alt="PhPh logo" width="500">
+  <img src="https://raw.githubusercontent.com/areenberg/phph/main/images/phph_logo.png" alt="PhPh logo" width="320">
 </picture>
 
 [![PyPI](https://img.shields.io/pypi/v/phph?logo=pypi&logoColor=white)](https://pypi.org/project/phph/)
