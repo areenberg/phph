@@ -1,29 +1,36 @@
-# PhPh: A Python package for PH/PH/c queueing systems
- 
-PhPh is a Python package for evaluating PH/PH/c queueing systems.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/areenberg/phph/main/images/phph_logo_dark.png">
+  <img src="https://raw.githubusercontent.com/areenberg/phph/main/images/phph_logo.png" alt="PhPh logo" width="500">
+</picture>
+
+[![PyPI](https://img.shields.io/pypi/v/phph?logo=pypi&logoColor=white)](https://pypi.org/project/phph/)
+[![Python](https://img.shields.io/pypi/pyversions/phph?logo=python&logoColor=white)](https://pypi.org/project/phph/)
+[![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/areenberg/phph/blob/main/LICENSE)
+
+PhPh is a Python package for evaluating PH/PH/c queueing systems, i.e. multi-server queues where both the inter-arrival times and the service times follow phase-type (PH) distributions.
 
 ## Features
 
-* Available on PyPI.
-* Allows for evaluation of multiserver models containing any Phase-type (PH) inter-arrival and service-time distribution.
-* Returns fundamental performance metrics such as the expected waiting time, expected occupancy, and the probability of waiting longer than *t* units of time.  
-* Users can choose to view the metrics observed by *actual* arriving customers or *virtual* Poisson arrivals.
-
-# Quick start guide
-
-The following shows how to get quickly started with PhPh.
+* Evaluate multi-server queues with any phase-type inter-arrival and service time distribution.
+* Solve the queue exactly as a quasi-birth-death (QBD) process, to a tolerance of your choice.
+* Compute the waiting time distribution, together with the mean, variance, higher moments and moment generating function of the waiting time.
+* Get the waiting time distribution as a phase-type distribution, ready for further evaluation in [PhaseDist](https://github.com/areenberg/phasedist).
+* Compute the mean queue length, occupancy and response time, and the probability of waiting, of an empty system and of *k* customers in the system.
+* View every metric as observed by *actual* arriving customers or by *virtual* Poisson arrivals, i.e. as a time average.
 
 ## Installation
 
-Download and install PhPh directly from PyPI. 
+Install directly from PyPI with:
 
 ```
 pip install phph
 ```
 
-## Usage
+## Quick start guide
 
-Start by specifying the inter-arrival and service-time distributions.
+The following shows how to use PhPh for evaluating an E<sub>2</sub>/H<sub>3</sub>/5 queue, i.e. a queue with Erlang distributed inter-arrival times, hyper-exponentially distributed service times and 5 servers.
+
+(1) Start by loading PhPh (and NumPy) and specifying the number of servers and the inter-arrival and service time distributions.
 
 ```python
 #Import packages
@@ -51,10 +58,9 @@ serviceinitdist = np.array([(1/3),(1/2),(1/6)])
 servicephgen = np.array([[-2,0,0],
                          [0,-1,0],
                          [0,0,-6]])
-
 ```
 
-Now, create the model object.
+(2) Create the model object.
 
 ```python
 mdl = phph.model(arrivalinitdist,arrivalphgen,
@@ -62,10 +68,10 @@ mdl = phph.model(arrivalinitdist,arrivalphgen,
                  servers)
 ```
 
-We can now use the object `mdl` to return various performance metrics. In the following, we calculate the expected waiting time, the expected occupancy, and the probability of waiting.
+(3) Use the object `mdl` to compute the performance metrics. In the following, we calculate the expected waiting time, the expected occupancy, and the probability of waiting.
 
 ```python
-#Expected waiting time 
+#Expected waiting time
 print(mdl.meanwaitingtime())
 #0.455024
 
@@ -78,42 +84,46 @@ print(mdl.probwait())
 #0.562802
 ```
 
-# Classes and methods
+Find the complete example in the file `examples/queue_example.py`.
 
-The following shows how to create the model and provides a list of all available performance metrics.
+## How PhPh works
 
-## Model class
+PhPh models the queue as a QBD process (Neuts, 1981; Latouche & Ramaswami, 1999), where the level is the number of customers in the system. The phase holds the phase of the arrival process and the number of busy servers in each service phase, as in Ramaswami and Lucantoni (1985). PhPh builds on the following methods:
 
-Create the model object with:
+* **Neuts' matrix R** is derived by the logarithmic reduction algorithm of Latouche and Ramaswami (1993), based on an implementation by B. F. Nielsen, or by successive substitution (Stewart, 2009).
+* **The boundary probabilities** of the levels below the number of servers are derived through the level-dependent matrices R<sub>k</sub> of Baumann and Sandmann (2010), or by Gaussian elimination or the power method (Stewart, 2009).
+* **The waiting time distribution** is derived by Asmussen's method, which represents the waiting time as a phase-type distribution (Asmussen & O'Cinneide, 1998; Asmussen & Møller, 2001), building on Sengupta (1989). Alternatively, it is derived by the uniformization series of Ramaswami and Lucantoni (1985).
 
-```python
-mdl = phph.model(arrivalinitdist,arrivalphgen,
-                 serviceinitdist,servicephgen,
-                 servers)
-```
+The test suite checks PhPh against exact results for the M/M/c queue and against the published tables of de Smit (1983) and Groenevelt, van Hoorn and Tijms (1984).
 
-* `arrivalinitdist` is a NumPy array defining the initial distribution of the PH distribution associated with **arrivals**.
-* `arrivalphgen` is a square NumPy array defining the PH generator of the distribution associated with **arrivals**.
-* `serviceinitdist` is a NumPy array defining the initial distribution of the PH distribution associated with **services**.
-* `servicephgen` is a square NumPy array defining the PH generator of the distribution associated with **services**.
-* `servers` is a non-zero positive integer and defines the number of servers in the queueing system.
+## Documentation
 
-## Performance metrics
+The documentation can be found in the [wiki for PhPh](https://github.com/areenberg/phph/wiki).
 
-* `mdl.meanwaitingtime(type="actual",method="little")`. Returns the expected waiting time. Choose between `"actual"` (default) and `"virtual"` using the argument `type`, and between `"little"` (default, Little's law), `"asmussen"` and `"ramaswami"` using the argument `method`. Little's law only applies to `"actual"`, so for `"virtual"` the method `"little"` gives the same result as `"asmussen"`.
-* `mdl.varwaitingtime(type="actual",method="asmussen")`. Returns the variance of the waiting time. Choose between `"actual"` (default) and `"virtual"` using the argument `type`, and between `"asmussen"` (default) and `"ramaswami"` using the argument `method`.
-* `mdl.meanresponse(type="actual")`. Returns the expected total time in the system. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
-* `mdl.probwait(type="actual")`. Returns the probability of waiting. Choose between `"actual"` (default) and `"virtual"` using the argument `type`. 
-* `mdl.probempty(type="actual")`. Returns the probability that the system is empty. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
-* `mdl.probk(k,type="actual")`. Returns the probability of observing `k` customers in the system on arrival. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
-* `mdl.waitdist(t,type="actual")`. Returns the probability of waiting more than `t` time units. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
-* `mdl.meanqueuelength(type="actual")`. Returns the expected length of the queue. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
-* `mdl.meanoccupancy(type="actual")`. Returns the expected occupancy. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
+## License
 
-## Other output
+PhPh is released under the [MIT License](https://github.com/areenberg/phph/blob/main/LICENSE).
 
-* `mdl.localstatedist(k)`. Returns the local state distribution of level `k`.
-* `mdl.localstate(k)`. Returns the definition of the local state space of level `k`.
-* `mdl.waitdistparameters(type="actual")`. Returns the parameters of the waiting time PH distribution. Note the initial distribution sums to the probability of waiting. Choose between `"actual"` (default) and `"virtual"` using the argument `type`.
-* `mdl.waitmoment(k,type="actual",method="asmussen")`. Returns the `k`th moment of the waiting time, E[W^k]. Choose between `"actual"` (default) and `"virtual"` using the argument `type`, and between `"asmussen"` (default) and `"ramaswami"` using the argument `method`.
-* `mdl.waitmgf(s,type="actual",method="asmussen")`. Returns the moment generating function of the waiting time, E[exp(sW)], for `s` below the decay rate of the waiting time distribution (negative `s` gives the Laplace-Stieltjes transform). Choose between `"actual"` (default) and `"virtual"` using the argument `type`, and between `"asmussen"` (default) and `"ramaswami"` using the argument `method`.
+## References
+
+Asmussen, S., & Møller, J. R. (2001). Calculation of the steady state waiting time distribution in GI/PH/c and MAP/PH/c queues. *Queueing Systems*, 37, 9-29. https://doi.org/10.1023/A:1011083915877
+
+Asmussen, S., & O'Cinneide, C. A. (1998). Representations for matrix-geometric and matrix-exponential steady-state distributions with applications to many-server queues. *Stochastic Models*, 14(1-2), 369-387. https://doi.org/10.1080/15326349808807477
+
+Baumann, H., & Sandmann, W. (2010). Numerical solution of level dependent quasi-birth-and-death processes. *Procedia Computer Science*, 1(1), 1561-1569.
+
+de Smit, J. H. A. (1983). A numerical solution for the multi-server queue with hyper-exponential service times. *Operations Research Letters*, 2(5), 217-224. https://doi.org/10.1016/0167-6377(83)90028-7
+
+Groenevelt, H., van Hoorn, M. H., & Tijms, H. C. (1984). Tables for M/G/c queuing systems with phase-type service. *European Journal of Operational Research*, 16, 257-269. https://doi.org/10.1016/0377-2217(84)90079-1
+
+Latouche, G., & Ramaswami, V. (1993). A logarithmic reduction algorithm for quasi-birth-death processes. *Journal of Applied Probability*, 30(3), 650-674. https://doi.org/10.1017/S0021900200044387
+
+Latouche, G., & Ramaswami, V. (1999). *Introduction to Matrix Analytic Methods in Stochastic Modeling*. SIAM.
+
+Neuts, M. F. (1981). *Matrix-Geometric Solutions in Stochastic Models: An Algorithmic Approach*. Johns Hopkins University Press.
+
+Ramaswami, V., & Lucantoni, D. M. (1985). Algorithms for the multi-server queue with phase type service. *Stochastic Models*, 1(3), 393-417. https://doi.org/10.1080/15326348508807020
+
+Sengupta, B. (1989). Markov processes whose steady state distribution is matrix-exponential with an application to the GI/PH/1 queue. *Advances in Applied Probability*, 21(1), 159-180. https://doi.org/10.2307/1427202
+
+Stewart, W. J. (2009). *Probability, Markov Chains, Queues, and Simulation*. Princeton University Press.
