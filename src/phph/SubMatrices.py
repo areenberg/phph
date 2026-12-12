@@ -1,4 +1,8 @@
 import numpy as np
+import scipy.sparse as sp
+from scipy.linalg import lu_factor, lu_solve
+from scipy.sparse.linalg import splu
+from phph import _sparse
 from phph.LocalStateSpace import LocalStateSpace
 from phph.Queue import Queue
 
@@ -11,6 +15,13 @@ class SubMatrices:
     with Neuts' matrix R. The states of a level are ordered with the arrival phase
     outermost, so every sub-matrix is built as Kronecker products of a matrix
     acting on the arrival phase and a matrix acting on the service states.
+
+    The forward, backward and local matrices are sparse (scipy.sparse.csr_array):
+    an arrival, a service completion or a phase change moves a state to only a few
+    other states. CSR suits their uses, which are row slices, row sums and products
+    with dense matrices, and the local matrix is converted to CSC when it is
+    factorized with sparse LU. Neuts' matrix R and the matrices of the iterations
+    that derive it are dense (np.array), since they fill in.
     """
 
     def __init__(self, queue: Queue) -> None:
@@ -74,22 +85,34 @@ class SubMatrices:
         # initialization
         l = self.forwardMat.shape[0]
         Iden = np.identity(l)
-        B0 = np.matmul(np.linalg.inv(-self.localMat), self.forwardMat)
-        B2 = np.matmul(np.linalg.inv(-self.localMat), self.backwardMat)
+        # the forward matrix is zero outside the columns J of the arrival phases an
+        # arrival can start in, and so are B0 and Pi, as every product that gives
+        # them ends in B0. Only their columns J are stored, as B0J and PiJ.
+        J = _sparse.nonzeroCols(self.forwardMat)
+        if J.size == l:
+            J = slice(None)
+        # B0 = (-A1)^-1 A0 and B2 = (-A1)^-1 A2, with A1 factorized by sparse LU
+        luLocal = splu(sp.csc_array(-self.localMat))
+        B0J = luLocal.solve(_sparse.dense(self.forwardMat[:, J]))
+        B2 = luLocal.solve(_sparse.dense(self.backwardMat))
         S = B2
-        Pi = B0
+        PiJ = B0J
         # run
         tol = 1
         nIter = 0
         while tol > eps and nIter < maxIter:
             nIter += 1
-            localMatstar = Iden - np.matmul(B0, B2) - np.matmul(B2, B0)
-            forwardMatstar = np.linalg.matrix_power(B0, 2)
-            backwardMatstar = np.linalg.matrix_power(B2, 2)
-            B0 = np.matmul(np.linalg.inv(localMatstar), forwardMatstar)
-            B2 = np.matmul(np.linalg.inv(localMatstar), backwardMatstar)
-            S = np.add(S, np.matmul(Pi, B2))
-            Pi = np.matmul(Pi, B0)
+            # I - B0 B2 - B2 B0, where B2 B0 is zero outside the columns J
+            localMatstar = Iden - np.matmul(B0J, B2[J, :])
+            localMatstar[:, J] -= np.matmul(B2, B0J)
+            # the columns J of B0^2, and B2^2
+            forwardMatstarJ = np.matmul(B0J, B0J[J, :])
+            backwardMatstar = np.matmul(B2, B2)
+            luStar = lu_factor(localMatstar, check_finite=False)
+            B0J = lu_solve(luStar, forwardMatstarJ, check_finite=False)
+            B2 = lu_solve(luStar, backwardMatstar, check_finite=False)
+            S = np.add(S, np.matmul(PiJ, B2[J, :]))
+            PiJ = np.matmul(PiJ, B0J[J, :])
             # check convergence
             xtol = np.absolute(np.subtract(np.ones((l, 1)), S.sum(axis=1)))
             tol = xtol.max()
@@ -101,8 +124,10 @@ class SubMatrices:
             )
         # derive the fundamental matrices
         Gmat = S
-        Umat = np.add(self.localMat, np.matmul(self.forwardMat, Gmat))
-        self.neutsMat = np.matmul(self.forwardMat, np.linalg.inv(-Umat))
+        Umat = self.forwardMat @ Gmat
+        Umat += _sparse.dense(self.localMat)
+        # R = A0 (-U)^-1, which is zero in the rows where A0 is
+        self.neutsMat = _sparse.rightSolve(self.forwardMat, -Umat)
 
     def stewart(self, eps: float, maxIter: int = 100000) -> None:
         """
@@ -127,15 +152,20 @@ class SubMatrices:
             Simulation. Princeton University Press.
         """
 
-        V = np.matmul(self.forwardMat, np.linalg.inv(self.localMat))
-        W = np.matmul(self.backwardMat, np.linalg.inv(self.localMat))
+        # A0 A1^-1 and A2 A1^-1, with A1 factorized by sparse LU
+        V = _sparse.rightSolve(self.forwardMat, self.localMat)
+        W = _sparse.rightSolve(self.backwardMat, self.localMat)
+        forwardDense = _sparse.dense(self.forwardMat)
+        # the local and backward matrices in the format for the products below
+        localMat = _sparse.forProducts(self.localMat)
+        backwardMat = _sparse.forProducts(self.backwardMat)
 
         l = self.forwardMat.shape[0]
         self.neutsMat = np.zeros((l, l))
         squareMat = np.zeros((l, l))
 
         # the residual at R = 0 is A0
-        tol = np.linalg.norm(self.forwardMat, 1)
+        tol = np.linalg.norm(forwardDense, 1)
         nIter = 0
         while tol > eps and nIter < maxIter:
             nIter += 1
@@ -144,9 +174,9 @@ class SubMatrices:
             squareMat = np.matmul(self.neutsMat, self.neutsMat)
             # residual A0 + R A1 + R^2 A2
             residual = (
-                self.forwardMat
-                + np.matmul(self.neutsMat, self.localMat)
-                + np.matmul(squareMat, self.backwardMat)
+                forwardDense
+                + self.neutsMat @ localMat
+                + squareMat @ backwardMat
             )
             tol = np.linalg.norm(residual, 1)
         # check convergence (a NaN tolerance also counts as not converged)
@@ -189,7 +219,9 @@ class SubMatrices:
         """
 
         n = ls.serviceSpaceSize(self.queue.servers)
-        self.forwardMat = np.kron(self.__arrivalRenewalMatrix(), np.identity(n))
+        self.forwardMat = _sparse.kron(
+            self.__arrivalRenewalMatrix(), _sparse.identity(n)
+        )
 
     def createBackwardMatrix(self) -> None:
         """
@@ -205,10 +237,10 @@ class SubMatrices:
         """
 
         c = self.queue.servers
-        replaceMat = np.matmul(
-            self.__serviceEndMatrix(c), self.__serviceStartMatrix(c - 1)
+        replaceMat = self.__serviceEndMatrix(c) @ self.__serviceStartMatrix(c - 1)
+        self.backwardMat = _sparse.kron(
+            _sparse.identity(self.queue.nPhasesArrival()), replaceMat
         )
-        self.backwardMat = np.kron(np.identity(self.queue.nPhasesArrival()), replaceMat)
 
     def createLocalMatrix(self) -> None:
         """
@@ -224,7 +256,7 @@ class SubMatrices:
             self.queue.servers, self.forwardMat, self.backwardMat
         )
 
-    def createForwardInhomMatrix(self, i: int) -> np.array:
+    def createForwardInhomMatrix(self, i: int) -> sp.csr_array:
         """
         Returns the matrix of forward transitions from level i to level i+1 in the
         inhomogeneous part of the state space, kron(t a, U), where a and t are the
@@ -236,12 +268,12 @@ class SubMatrices:
             i (int): The level transitions start from.
 
         Returns:
-            np.array: The forward transition rates (matrix).
+            sp.csr_array: The forward transition rates (matrix).
         """
 
-        return np.kron(self.__arrivalRenewalMatrix(), self.__serviceStartMatrix(i))
+        return _sparse.kron(self.__arrivalRenewalMatrix(), self.__serviceStartMatrix(i))
 
-    def createBackwardInhomMatrix(self, i: int) -> np.array:
+    def createBackwardInhomMatrix(self, i: int) -> sp.csr_array:
         """
         Returns the matrix of backward transitions from level i to level i-1 in the
         inhomogeneous part of the state space, kron(I, D), where D holds the service
@@ -251,19 +283,19 @@ class SubMatrices:
             i (int): The level transitions start from.
 
         Returns:
-            np.array: The backward transition rates (matrix).
+            sp.csr_array: The backward transition rates (matrix).
         """
 
-        return np.kron(
-            np.identity(self.queue.nPhasesArrival()), self.__serviceEndMatrix(i)
+        return _sparse.kron(
+            _sparse.identity(self.queue.nPhasesArrival()), self.__serviceEndMatrix(i)
         )
 
     def createLocalInhomMatrix(
         self,
         i: int,
-        forwardInhomMat: np.array,
-        backwardInhomMat: np.array,
-    ) -> np.array:
+        forwardInhomMat: sp.csr_array,
+        backwardInhomMat: sp.csr_array,
+    ) -> sp.csr_array:
         """
         Returns the matrix of local transitions in level i of the inhomogeneous part
         of the state space. The diagonal makes the rows of the generator sum to zero,
@@ -271,11 +303,11 @@ class SubMatrices:
 
         Args:
             i (int): The level.
-            forwardInhomMat (np.array): The forward transitions out of level i.
-            backwardInhomMat (np.array): The backward transitions out of level i.
+            forwardInhomMat (sp.csr_array): The forward transitions out of level i.
+            backwardInhomMat (sp.csr_array): The backward transitions out of level i.
 
         Returns:
-            np.array: The local transition rates (matrix).
+            sp.csr_array: The local transition rates (matrix).
         """
 
         return self.__localMatrix(i, forwardInhomMat, backwardInhomMat)
@@ -290,11 +322,13 @@ class SubMatrices:
         Returns:
             np.array: The corner matrix (matrix).
         """
-        return np.add(self.localMat, np.matmul(self.neutsMat, self.backwardMat))
+        corner = self.neutsMat @ self.backwardMat
+        corner += _sparse.dense(self.localMat)
+        return corner
 
     def __localMatrix(
-        self, l: int, forwardMat: np.array, backwardMat: np.array
-    ) -> np.array:
+        self, l: int, forwardMat: sp.csr_array, backwardMat: sp.csr_array
+    ) -> sp.csr_array:
         """
         Returns the matrix of local transitions in level l, kron(T, I) + kron(I, P),
         where T holds the off-diagonal of the generator of the inter-arrival time
@@ -304,27 +338,26 @@ class SubMatrices:
 
         Args:
             l (int): The level.
-            forwardMat (np.array): The forward transitions out of level l.
-            backwardMat (np.array): The backward transitions out of level l.
+            forwardMat (sp.csr_array): The forward transitions out of level l.
+            backwardMat (sp.csr_array): The backward transitions out of level l.
 
         Returns:
-            np.array: The local transition rates (matrix).
+            sp.csr_array: The local transition rates (matrix).
         """
 
         arrivalGen = np.asarray(self.queue.arrivalGenerator, dtype=float)
         arrivalChange = arrivalGen - np.diag(np.diag(arrivalGen))
         phaseMat = self.__servicePhaseMatrix(l)
-        mat = np.kron(arrivalChange, np.identity(phaseMat.shape[0])) + np.kron(
-            np.identity(arrivalGen.shape[0]), phaseMat
-        )
-        # diagonal changes
+        mat = _sparse.kron(
+            arrivalChange, _sparse.identity(phaseMat.shape[0])
+        ) + _sparse.kron(_sparse.identity(arrivalGen.shape[0]), phaseMat)
+        # diagonal changes (the diagonal of mat is zero)
         sm = (
-            np.sum(mat, axis=1)
-            + np.sum(np.asarray(forwardMat), axis=1)
-            + np.sum(np.asarray(backwardMat), axis=1)
+            _sparse.rowSums(mat)
+            + _sparse.rowSums(forwardMat)
+            + _sparse.rowSums(backwardMat)
         )
-        np.fill_diagonal(mat, -sm)
-        return mat
+        return _sparse.csr(mat + _sparse.diagonal(-sm))
 
     def __arrivalRenewalMatrix(self) -> np.array:
         """
@@ -364,7 +397,7 @@ class SubMatrices:
             self.serviceStates[n] = (states, index)
         return self.serviceStates[n]
 
-    def __serviceStartMatrix(self, l: int) -> np.array:
+    def __serviceStartMatrix(self, l: int) -> sp.csr_array:
         """
         Returns the service state transitions when a customer arriving at level l
         starts service, i.e. an idle server becomes busy in service phase k with
@@ -375,22 +408,27 @@ class SubMatrices:
             l (int): The level before the service start.
 
         Returns:
-            np.array: The transition probabilities from the service states of level
+            sp.csr_array: The transition probabilities from the service states of level
                 l to those of level l+1 (matrix).
         """
 
         statesFrom, _ = self.__serviceStateIndex(l)
         statesTo, indexTo = self.__serviceStateIndex(l + 1)
         b = np.asarray(self.queue.serviceInitDistribution, dtype=float).reshape(-1)
-        mat = np.zeros((len(statesFrom), len(statesTo)))
+        rows, cols, vals = [], [], []
         for idx, s in enumerate(statesFrom):
             for k in range(len(s)):
-                s2 = list(s)
-                s2[k] += 1
-                mat[idx, indexTo[tuple(s2)]] = b[k]
-        return mat
+                if b[k] != 0:
+                    s2 = list(s)
+                    s2[k] += 1
+                    rows.append(idx)
+                    cols.append(indexTo[tuple(s2)])
+                    vals.append(b[k])
+        return sp.csr_array(
+            (vals, (rows, cols)), shape=(len(statesFrom), len(statesTo))
+        )
 
-    def __serviceEndMatrix(self, l: int) -> np.array:
+    def __serviceEndMatrix(self, l: int) -> sp.csr_array:
         """
         Returns the service state transitions when a customer at level l completes
         service, i.e. one of the s_k busy servers in service phase k becomes idle at
@@ -401,23 +439,27 @@ class SubMatrices:
             l (int): The level before the service completion.
 
         Returns:
-            np.array: The transition rates from the service states of level l to
+            sp.csr_array: The transition rates from the service states of level l to
                 those of level l-1 (matrix).
         """
 
         statesFrom, _ = self.__serviceStateIndex(l)
         statesTo, indexTo = self.__serviceStateIndex(l - 1)
         t = np.asarray(self.queue.serviceExitRates, dtype=float).reshape(-1)
-        mat = np.zeros((len(statesFrom), len(statesTo)))
+        rows, cols, vals = [], [], []
         for idx, s in enumerate(statesFrom):
             for k in range(len(s)):
-                if s[k] > 0:
+                if s[k] > 0 and t[k] != 0:
                     s2 = list(s)
                     s2[k] -= 1
-                    mat[idx, indexTo[tuple(s2)]] = s[k] * t[k]
-        return mat
+                    rows.append(idx)
+                    cols.append(indexTo[tuple(s2)])
+                    vals.append(s[k] * t[k])
+        return sp.csr_array(
+            (vals, (rows, cols)), shape=(len(statesFrom), len(statesTo))
+        )
 
-    def __servicePhaseMatrix(self, l: int) -> np.array:
+    def __servicePhaseMatrix(self, l: int) -> sp.csr_array:
         """
         Returns the service state transitions at level l when a busy server changes
         service phase, i.e. one of the s_k busy servers in phase k moves to phase j
@@ -428,12 +470,12 @@ class SubMatrices:
             l (int): The level.
 
         Returns:
-            np.array: The phase change rates (matrix).
+            sp.csr_array: The phase change rates (matrix).
         """
 
         states, index = self.__serviceStateIndex(l)
         serviceGen = np.asarray(self.queue.serviceGenerator, dtype=float)
-        mat = np.zeros((len(states), len(states)))
+        rows, cols, vals = [], [], []
         for idx, s in enumerate(states):
             for k in range(len(s)):
                 if s[k] > 0:
@@ -442,5 +484,7 @@ class SubMatrices:
                             s2 = list(s)
                             s2[k] -= 1
                             s2[j] += 1
-                            mat[idx, index[tuple(s2)]] = s[k] * serviceGen[k, j]
-        return mat
+                            rows.append(idx)
+                            cols.append(index[tuple(s2)])
+                            vals.append(s[k] * serviceGen[k, j])
+        return sp.csr_array((vals, (rows, cols)), shape=(len(states), len(states)))

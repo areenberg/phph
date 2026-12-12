@@ -2,7 +2,11 @@ import math
 import numbers
 import numpy as np
 import phasedist as ph
+import scipy.sparse as sp
+from scipy.linalg import lu_factor, lu_solve
+from scipy.sparse.linalg import splu
 from scipy.stats import poisson
+from phph import _sparse
 from phph.Queue import Queue
 from phph.LocalStateSpace import LocalStateSpace
 from phph.SubMatrices import SubMatrices
@@ -15,6 +19,10 @@ class model:
     evaluates its performance metrics, as observed by arriving customers
     ("actual") or by Poisson arrivals, i.e. in continuous time ("virtual").
     """
+
+    # the levels from the number of servers and up are derived one at a time,
+    # x_{k+1} = x_k R, and every this many levels one is stored to start from
+    LEVEL_CHECKPOINT = 64
 
     def __init__(
         self,
@@ -106,20 +114,47 @@ class model:
             RuntimeError: If Neuts' matrix or the power method does not converge.
         """
 
+        c = self.queue.servers
         # create matrices
         self.ls = LocalStateSpace(self.queue)
-        self.ls.generateStateSpace(self.queue.servers)
+        self.ls.generateStateSpace(c)
+        # the local state spaces, derived when first needed and then reused (the
+        # levels from c and up share the state space of level c)
+        self.__stateSpaces = {c: self.ls.stateSpace}
+        # where each level of the boundary starts in boundaryProb (level k holds
+        # the elements from levelStart[k] to levelStart[k+1])
+        sizes = [
+            self.queue.nPhasesArrival() * self.ls.serviceSpaceSize(k)
+            for k in range(c + 1)
+        ]
+        self.__levelStart = np.concatenate(([0], np.cumsum(sizes))).astype(int)
         self.subMats = SubMatrices(self.queue)
         self.subMats.createForwardMatrix(self.ls)
         self.subMats.createBackwardMatrix()
         self.subMats.createLocalMatrix()
         # derive Neuts' matrix of the homogeneous part
         self.subMats.createNeutsMatrix(self.eps, method=self.neutsMethod)
+        # Neuts' matrix R = A0 (-U)^-1 is zero in the rows where the forward
+        # matrix A0 is (the arrival phases that cannot end in an arrival), so
+        # products with R only use its other rows
+        rows = _sparse.nonzeroRows(self.subMats.forwardMat)
+        if rows.size == self.subMats.neutsMat.shape[0]:
+            self.__neutsRows = None
+            self.__neutsTop = self.subMats.neutsMat
+        else:
+            self.__neutsRows = rows
+            self.__neutsTop = np.ascontiguousarray(self.subMats.neutsMat[rows, :])
         # solve the boundary probabilities
         if self.boundaryMethod == "rk":
-            self.__solveBoundaryRk()
+            x = self.__solveBoundaryRk()
         else:
-            self.__solveBoundary(method=self.boundaryMethod)
+            x = self.__solveBoundary(method=self.boundaryMethod)
+        self.__normalizeBoundary(x)
+        # the levels from c and up, derived when first needed: every
+        # LEVEL_CHECKPOINT'th level, starting at level c, and the last one derived
+        xc = self.boundaryProb[0, self.__levelStart[c] :].copy()
+        self.__levelCheckpoints = [xc]
+        self.__lastLevel = (0, xc)
         # precalculations
         self.__storeArrivalRate()
         # waiting time distributions, derived when first needed
@@ -144,13 +179,7 @@ class model:
         """
         self.__checkType(type)
         # sum_k (k-c) x_k over the levels k > c, i.e. x_{c+1} (I-R)^-2
-        l = len(self.ls.stateSpace)
-        levelSum = np.matmul(
-            self.localStateDist(self.queue.servers + 1),
-            np.linalg.matrix_power(
-                np.subtract(np.identity(l), self.subMats.neutsMat), -2
-            ),
-        )
+        levelSum = self.__queueLengthSum
         if type == "actual":  # observed by the customers
             return float(np.sum(self.__exitRateWeighted(levelSum)) / self.arrivalRate)
         else:  # observed by Poisson arrivals
@@ -402,9 +431,8 @@ class model:
                 / self.arrivalRate
             )
         else:  # observed by Poisson arrivals
-            l = len(self.ls.stateSpace)
             return 1 - np.sum(
-                self.boundaryProb[0, 0 : (self.boundaryProb.shape[1] - l)]
+                self.boundaryProb[0, 0 : self.__levelStart[self.queue.servers]]
             )
 
     def probEmpty(self, type: str = "actual") -> float:
@@ -426,8 +454,7 @@ class model:
         if type == "actual":  # observed by the customers
             return float(np.sum(self.__arrivalEpochDist(0)))
         else:  # observed by Poisson arrivals
-            s = self.localState(0)
-            return np.sum(self.boundaryProb[0, 0 : len(s)])
+            return np.sum(self.boundaryProb[0, 0 : self.__levelStart[1]])
 
     def waitDist(
         self, t: float, type: str = "actual", method: str = "asmussen"
@@ -645,29 +672,59 @@ class model:
 
         k = self.__fixScalar(k, "k", 0)
         if k >= self.queue.servers:
-            l = len(self.ls.stateSpace)
-            xc = self.boundaryProb[
-                0, (self.boundaryProb.shape[1] - l) : self.boundaryProb.shape[1]
-            ]
-            xk = np.matmul(
-                xc,
-                np.linalg.matrix_power(self.subMats.neutsMat, (k - self.queue.servers)),
-            )
-        elif k > 0:
-            ls = LocalStateSpace(self.queue)
-            a = 0
-            for i in range(k + 1):
-                ls.generateStateSpace(i)
-                a += len(ls.stateSpace)
-            ls.generateStateSpace(k)
-            b = len(ls.stateSpace)
-            xk = self.boundaryProb[0, (a - b) : a]
+            xk = self.__upperLevelDist(k - self.queue.servers).copy()
         else:
-            ls = LocalStateSpace(self.queue)
-            ls.generateStateSpace(0)
-            l = len(ls.stateSpace)
-            xk = self.boundaryProb[0, 0:l]
+            xk = self.boundaryProb[
+                0, self.__levelStart[k] : self.__levelStart[k + 1]
+            ]
         return xk
+
+    def __nextLevel(self, x: np.array) -> np.array:
+        """
+        Returns x R for a vector x over the states of a level, where R is Neuts'
+        matrix, using only the rows of R that are not zero.
+
+        Args:
+            x (np.array): The vector (1-D array).
+
+        Returns:
+            np.array: The product x R (1-D array).
+        """
+        if self.__neutsRows is None:
+            return np.matmul(x, self.__neutsTop)
+        return np.matmul(x[self.__neutsRows], self.__neutsTop)
+
+    def __upperLevelDist(self, n: int) -> np.array:
+        """
+        Returns the local state distribution of level c+n, where c is the number of
+        servers, x_{c+n} = x_c R^n. The levels are derived one at a time,
+        x_{k+1} = x_k R, from the nearest level below that has been stored: every
+        LEVEL_CHECKPOINT'th level and the last level derived. Every level is
+        therefore the same product, whatever order the levels are asked for in.
+
+        Args:
+            n (int): The number of levels above c.
+
+        Returns:
+            np.array: The local state distribution (1-D array). Must not be
+                modified.
+        """
+        step = self.LEVEL_CHECKPOINT
+        checkpoints = self.__levelCheckpoints
+        j = n // step
+        while len(checkpoints) <= j:
+            x = checkpoints[-1]
+            for _ in range(step):
+                x = self.__nextLevel(x)
+            checkpoints.append(x)
+        start, x = j * step, checkpoints[j]
+        last, xLast = self.__lastLevel
+        if start <= last <= n:
+            start, x = last, xLast
+        for _ in range(n - start):
+            x = self.__nextLevel(x)
+        self.__lastLevel = (n, x)
+        return x
 
     def localState(self, k: int) -> list:
         """
@@ -687,14 +744,18 @@ class model:
         """
 
         k = self.__fixScalar(k, "k", 0)
-        ls = LocalStateSpace(self.queue)
-        ls.generateStateSpace(k)
-        return ls.stateSpace
+        n = min(k, self.queue.servers)
+        if n not in self.__stateSpaces:
+            ls = LocalStateSpace(self.queue)
+            ls.generateStateSpace(n)
+            self.__stateSpaces[n] = ls.stateSpace
+        # a copy, so the stored state space cannot be changed
+        return [[s.copy(), i] for s, i in self.__stateSpaces[n]]
 
-    def __solveBoundaryRk(self) -> None:
+    def __solveBoundaryRk(self) -> np.array:
         """
-        Solves the boundary probabilities with the level-dependent matrices R_k and
-        stores them, normalized, in the attribute boundaryProb. The levels from zero
+        Solves the boundary probabilities with the level-dependent matrices R_k, up
+        to a constant (see __normalizeBoundary). The levels from zero
         to the number of servers, c, are solved by the backward recursion
 
             R_k = -F_k (L_{k+1} + R_{k+1} B_{k+2})^-1,   k = c-1, ..., 0,
@@ -704,10 +765,11 @@ class model:
         local matrix of level c with the levels above folded in through Neuts'
         matrix R). Then x_{k+1} = x_k R_k. Using this method, neither the generator
         of the boundary part nor Gaussian elimination is needed. Assumes Neuts'
-        matrix has been derived.
+        matrix has been derived. R_k is zero in the rows where F_k is, so only its
+        other rows are derived and stored.
 
         Returns:
-            None
+            np.array: The boundary probabilities up to a constant (1-D array).
 
         References:
             Baumann, H., & Sandmann, W. (2010). Numerical solution of level
@@ -720,7 +782,7 @@ class model:
         # forward, backward and local matrices of the inhomogeneous part
         forwardMats = []
         backwardMats = [None]
-        localMats = [np.asarray(self.queue.arrivalGenerator, dtype=float)]
+        localMats = [_sparse.csr(self.queue.arrivalGenerator)]
         for k in range(c):
             forwardMats.append(self.subMats.createForwardInhomMatrix(k))
             backwardMats.append(self.subMats.createBackwardInhomMatrix(k + 1))
@@ -735,12 +797,13 @@ class model:
         uMat = self.subMats.createCornerMatrix()
         rMats = [None] * c
         for k in reversed(range(c)):
-            # R_k = -F_k U_{k+1}^-1
-            rMats[k] = -np.transpose(
-                np.linalg.solve(np.transpose(uMat), np.transpose(forwardMats[k]))
-            )
+            # R_k = -F_k U_{k+1}^-1, in the rows where F_k is not zero
+            rows, rMat = _sparse.rightSolveRows(forwardMats[k], uMat)
+            rMat = -rMat
+            rMats[k] = (rows, rMat)
             # U_k = L_k + R_k B_{k+1}
-            uMat = localMats[k] + np.matmul(rMats[k], backwardMats[k + 1])
+            uMat = _sparse.dense(localMats[k])
+            uMat[rows, :] += rMat @ backwardMats[k + 1]
 
         # solve x_0 U_0 = 0 with one equation replaced by x_0 e = 1
         A = np.transpose(uMat).copy()
@@ -751,30 +814,49 @@ class model:
 
         # the remaining boundary levels, x_{k+1} = x_k R_k
         for k in range(c):
-            x.append(np.matmul(x[k], rMats[k]))
+            rows, rMat = rMats[k]
+            x.append(np.matmul(x[k][rows], rMat))
 
-        # normalize, folding in the levels above c through (I-R)^-1
-        l = self.subMats.neutsMat.shape[0]
-        scaler = sum(np.sum(xk) for xk in x[:c]) + np.matmul(
-            x[c],
-            np.linalg.solve(
-                np.subtract(np.identity(l), self.subMats.neutsMat), np.ones(l)
-            ),
-        )
-        self.boundaryProb = np.concatenate(x)[np.newaxis, :] / scaler
+        return np.concatenate(x)
 
-    def __solveBoundary(self, method: str = "gauss") -> None:
+    def __normalizeBoundary(self, x: np.array) -> None:
         """
-        Solves the boundary probabilities from the generator of the boundary levels
-        and stores them, normalized, in the attribute boundaryProb. Assumes Neuts'
-        matrix has been derived.
+        Normalizes the boundary probabilities, folding in the levels above the
+        number of servers, c, through (I-R)^-1, and stores them in the attribute
+        boundaryProb. Also stores the sums used by the performance metrics: the
+        sum of the levels from c and up, x_c (I-R)^-1, and the sum of the levels
+        above c weighted by the queue length, x_{c+1} (I-R)^-2.
+
+        Args:
+            x (np.array): The boundary probabilities up to a constant (1-D array).
+
+        Returns:
+            None
+        """
+        start = self.__levelStart[self.queue.servers]
+        l = self.subMats.neutsMat.shape[0]
+        # factorize I-R once; lu_solve with trans=1 gives y (I-R)^-1
+        luIR = lu_factor(np.subtract(np.identity(l), self.subMats.neutsMat))
+        scaler = np.sum(x[:start]) + np.sum(lu_solve(luIR, x[start:], trans=1))
+        self.boundaryProb = (x / scaler)[np.newaxis, :]
+        xc = self.boundaryProb[0, start:]
+        self.__levelSum = lu_solve(luIR, xc, trans=1)
+        self.__queueLengthSum = lu_solve(
+            luIR, lu_solve(luIR, self.__nextLevel(xc), trans=1), trans=1
+        )
+
+    def __solveBoundary(self, method: str = "gauss") -> np.array:
+        """
+        Solves the boundary probabilities from the generator of the boundary
+        levels, up to a constant (see __normalizeBoundary). Assumes Neuts' matrix
+        has been derived.
 
         Args:
             method (str, default="gauss"): The solution method, "gauss" (Gaussian
                 elimination) or "power" (the power method).
 
         Returns:
-            None
+            np.array: The boundary probabilities up to a constant (1-D array).
 
         Raises:
             ValueError: If method is unknown.
@@ -791,85 +873,33 @@ class model:
         else:
             # solve using the power method
             x = self.__powerMethod(boundaryMat)
-        x = np.transpose(x)
+        return x.ravel()
 
-        # normalize
-        scaler = np.sum(x[0, 0 : x.shape[1] - self.subMats.localMat.shape[0]]) + np.sum(
-            np.matmul(
-                x[0, x.shape[1] - self.subMats.localMat.shape[0] : x.shape[1]],
-                np.linalg.inv(
-                    np.subtract(
-                        np.identity(self.subMats.neutsMat.shape[1]),
-                        self.subMats.neutsMat,
-                    )
-                ),
-            )
-        )
-        self.boundaryProb = (1 / scaler) * x
-
-    def __createBoundaryMatrix(self) -> np.array:
+    def __createBoundaryMatrix(self) -> sp.csr_array:
         """
         Returns the generator of the boundary part of the QBD process, i.e. the
         levels from zero to the number of servers, with the levels above folded in
         through Neuts' matrix. Assumes Neuts' matrix has been derived.
 
         Returns:
-            np.array: The boundary generator (matrix).
+            sp.csr_array: The boundary generator (sparse matrix).
         """
 
-        templs = LocalStateSpace(self.queue)
-        dim = 0
-        for i in range(self.queue.servers + 1):
-            templs.generateStateSpace(i)
-            dim += len(templs.stateSpace)
-        boundMat = np.zeros((dim, dim))
+        c = self.queue.servers
+        blocks = [[None] * (c + 1) for _ in range(c + 1)]
+        blocks[0][0] = _sparse.csr(self.queue.arrivalGenerator)
+        for i in range(c):
+            blocks[i][i + 1] = self.subMats.createForwardInhomMatrix(i)
+        for i in range(1, c + 1):
+            blocks[i][i - 1] = self.subMats.createBackwardInhomMatrix(i)
+        for i in range(1, c):
+            blocks[i][i] = self.subMats.createLocalInhomMatrix(
+                i, blocks[i][i + 1], blocks[i][i - 1]
+            )
+        blocks[c][c] = _sparse.csr(self.subMats.createCornerMatrix())
+        return _sparse.csr(sp.bmat(blocks, format="csr"))
 
-        dim_i = 0
-        dim_j = 0
-        for i in range(self.queue.servers + 1):
-            if i == 0:
-                fMat = self.subMats.createForwardInhomMatrix(i)
-                lMat = self.queue.arrivalGenerator
-                boundMat[0 : lMat.shape[0], 0 : lMat.shape[1]] = lMat
-                boundMat[
-                    0 : fMat.shape[0], lMat.shape[1] : (lMat.shape[1] + fMat.shape[1])
-                ] = fMat
-                dim_i += fMat.shape[0]
-            elif i == self.queue.servers:
-                bMat = self.subMats.createBackwardInhomMatrix(i)
-                lMat = self.subMats.createCornerMatrix()
-                boundMat[
-                    dim_i : (dim_i + bMat.shape[0]), dim_j : (dim_j + bMat.shape[1])
-                ] = bMat
-                boundMat[
-                    dim_i : (dim_i + lMat.shape[0]),
-                    (dim_j + bMat.shape[1]) : (dim_j + bMat.shape[1] + lMat.shape[1]),
-                ] = lMat
-            else:
-                fMat = self.subMats.createForwardInhomMatrix(i)
-                bMat = self.subMats.createBackwardInhomMatrix(i)
-                lMat = self.subMats.createLocalInhomMatrix(i, fMat, bMat)
-
-                boundMat[
-                    dim_i : (dim_i + bMat.shape[0]), dim_j : (dim_j + bMat.shape[1])
-                ] = bMat
-                boundMat[
-                    dim_i : (dim_i + lMat.shape[0]),
-                    (dim_j + bMat.shape[1]) : (dim_j + bMat.shape[1] + lMat.shape[1]),
-                ] = lMat
-                boundMat[
-                    dim_i : (dim_i + fMat.shape[0]),
-                    (dim_j + bMat.shape[1] + lMat.shape[1]) : (
-                        dim_j + bMat.shape[1] + lMat.shape[1] + fMat.shape[1]
-                    ),
-                ] = fMat
-
-                dim_i += bMat.shape[0]
-                dim_j += bMat.shape[1]
-
-        return boundMat
-
-    def __powerMethod(self, Q: np.array, maxIter: int = 100000) -> np.array:
+    def __powerMethod(self, Q: sp.csr_array, maxIter: int = 100000) -> np.array:
         """
         Returns the stationary distribution of a generator, computed by the power
         method on the uniformized chain, starting from the uniform distribution.
@@ -878,7 +908,7 @@ class model:
         limit, estimated from the rate at which the changes shrink.
 
         Args:
-            Q (np.array): The generator (matrix).
+            Q (sp.csr_array): The generator (sparse matrix).
             maxIter (int, default=100000): The maximum number of iterations.
 
         Returns:
@@ -890,11 +920,12 @@ class model:
         """
 
         # create the P matrix
-        qdiag = np.diag(Q)
+        qdiag = Q.diagonal()
         offset = 1e-3
         deltat = 1 / (np.max(np.abs(qdiag)) + offset)
-        P = Q * deltat + np.identity(Q.shape[0])
-        Pt = np.transpose(P)
+        P = Q * deltat + _sparse.identity(Q.shape[0])
+        # the transpose in CSR, for the products Pt pi
+        Pt = _sparse.csr(P.T)
 
         # initialize with the uniform distribution
         pi_new = np.full((Q.shape[0], 1), 1 / Q.shape[0])
@@ -910,7 +941,7 @@ class model:
                 )
             pi_old = np.copy(pi_new)
             # update
-            pi_new = np.matmul(Pt, pi_old)
+            pi_new = Pt @ pi_old
             # normalize
             sm = np.sum(pi_new, axis=0)
             pi_new = pi_new / sm
@@ -926,36 +957,30 @@ class model:
 
         return pi_new
 
-    def __gaussianElim(self, Q: np.array) -> np.array:
+    def __gaussianElim(self, Q: sp.csr_array) -> np.array:
         """
         Returns the stationary distribution of a generator, computed by Gaussian
-        elimination.
+        elimination: pi Q = 0 is solved with the last element of pi fixed at one,
+        which leaves out the last equation, by sparse LU factorization (SuperLU)
+        of the rest of Q' and back substitution.
 
         Args:
-            Q (np.array): The generator (matrix).
+            Q (sp.csr_array): The generator (sparse matrix).
 
         Returns:
             np.array: The stationary distribution (column vector).
         """
 
-        A = np.transpose(Q)
+        A = sp.csc_array(Q.T)
+        n = A.shape[0]
 
-        # reduction
-        for i in range(A.shape[0] - 1):
-            for j in range(i + 1, A.shape[0]):
-                mult = -A[j, i] / A[i, i]
-                A[j, i] = 0
-                for k in range(i + 1, A.shape[1]):
-                    A[j, k] += mult * A[i, k]
-
-        # backsubstitution
-        pi = np.zeros((A.shape[0], 1))
+        # Q' pi = 0 with pi_n = 1: the first n-1 equations give the rest of pi
+        pi = np.zeros((n, 1))
         pi[-1, 0] = 1
-        for i in range(A.shape[0] - 2, -1, -1):
-            sm = 0
-            for j in range(i + 1, A.shape[0]):
-                sm += A[i, j] * pi[j, 0]
-            pi[i] = -sm / A[i, i]
+        if n > 1:
+            pi[:-1, 0] = splu(sp.csc_array(A[:-1, :-1])).solve(
+                -_sparse.dense(A[:-1, [n - 1]]).ravel()
+            )
 
         # normalization
         sm = np.sum(pi, axis=0)
@@ -1000,7 +1025,9 @@ class model:
         subMats_s.createForwardMatrix(ls)
         subMats_s.createBackwardMatrix()
         subMats_s.createLocalMatrix()
-        lMat = subMats_s.localMat + np.diag(np.sum(subMats_s.forwardMat, axis=1))
+        lMat = _sparse.csr(
+            subMats_s.localMat + _sparse.diagonal(_sparse.rowSums(subMats_s.forwardMat))
+        )
         bMat = subMats_s.backwardMat
         nSerStates = lMat.shape[0]
 
@@ -1045,12 +1072,8 @@ class model:
         """
 
         # fundamental parameters
-        l = len(self.ls.stateSpace)
-        state = self.localState(self.queue.servers)
-        xc = self.boundaryProb[
-            0, (self.boundaryProb.shape[1] - l) : self.boundaryProb.shape[1]
-        ]
         pw = self.probWait(type="virtual")
+        nArrPhases = self.queue.nPhasesArrival()
 
         # construct QBD observed by arriving customers that have to wait
         gamma_s = np.array([[1.0]])
@@ -1069,7 +1092,9 @@ class model:
         subMats_s.createForwardMatrix(ls)
         subMats_s.createBackwardMatrix()
         subMats_s.createLocalMatrix()
-        lMat = subMats_s.localMat + np.diag(np.sum(subMats_s.forwardMat, axis=1))
+        lMat = _sparse.csr(
+            subMats_s.localMat + _sparse.diagonal(_sparse.rowSums(subMats_s.forwardMat))
+        )
         bMat = subMats_s.backwardMat
         nSerStates = lMat.shape[0]
 
@@ -1084,37 +1109,16 @@ class model:
                     "The brute method did not reach the tolerance within "
                     f"{maxLevels} levels."
                 )
-            locStateDist = np.matmul(
-                xc,
-                np.linalg.matrix_power(
-                    self.subMats.neutsMat, (ct - self.queue.servers)
-                ),
-            )
-
-            pr = np.zeros((1, nSerStates))
-            for i in range(self.queue.nPhasesArrival()):
-                ids = [m for m, sublist in enumerate(state) if sublist[1] == i]
-                for j in range(nSerStates):
-                    lk = np.zeros((len(state), 1))
-                    lk[ids[j], 0] = 1
-                    pr[0, j] += np.matmul(locStateDist, lk).item()
-            cm += np.sum(pr)
+            cm += np.sum(self.localStateDist(ct))
 
         y = np.zeros((1, (ct - self.queue.servers + 1) * nSerStates))
         z = 0
         for k in range(self.queue.servers, ct + 1):
-            locStateDist = np.matmul(
-                xc,
-                np.linalg.matrix_power(self.subMats.neutsMat, (k - self.queue.servers)),
-            )
-            pr = np.zeros((1, nSerStates))
-            for i in range(self.queue.nPhasesArrival()):
-                ids = [m for m, sublist in enumerate(state) if sublist[1] == i]
-                for j in range(nSerStates):
-                    lk = np.zeros((len(state), 1))
-                    lk[ids[j], 0] = 1
-                    pr[0, j] += np.matmul(locStateDist, lk).item()
-            y[0, z : z + nSerStates] = pr
+            # the probability of each service state, summed over the arrival
+            # phases (the outer index)
+            y[0, z : z + nSerStates] = np.reshape(
+                self.localStateDist(k), (nArrPhases, nSerStates)
+            ).sum(axis=0)
             z += nSerStates
 
         # employ uniformization
@@ -1131,17 +1135,18 @@ class model:
         generator.
 
         Returns:
-            tuple: The phase-change matrix (np.array) and the completion matrix
-                (np.array).
+            tuple: The phase-change matrix (sp.csr_array) and the completion matrix
+                (sp.csr_array).
         """
 
         # the homogeneous blocks are A1 = T (x) I + I (x) Sc and A2 = I (x) Ac, with
         # the arrival phase as the outer index
         nSerStates = self.ls.serviceSpaceSize(self.queue.servers)
-        Sc = self.subMats.localMat[
-            0:nSerStates, 0:nSerStates
-        ] - self.queue.arrivalGenerator[0, 0] * np.identity(nSerStates)
-        Ac = self.subMats.backwardMat[0:nSerStates, 0:nSerStates]
+        Sc = _sparse.csr(
+            self.subMats.localMat[0:nSerStates, 0:nSerStates]
+            - self.queue.arrivalGenerator[0, 0] * _sparse.identity(nSerStates)
+        )
+        Ac = _sparse.csr(self.subMats.backwardMat[0:nSerStates, 0:nSerStates])
         return Sc, Ac
 
     def __levelSumDist(self) -> np.array:
@@ -1150,19 +1155,12 @@ class model:
         number of servers and up, i.e. x_c (I-R)^-1.
 
         Returns:
-            np.array: The summed distribution (row vector).
+            np.array: The summed distribution (1-D array). Derived with the
+                boundary probabilities (see __normalizeBoundary); must not be
+                modified.
         """
 
-        l = len(self.ls.stateSpace)
-        xc = self.boundaryProb[
-            0, (self.boundaryProb.shape[1] - l) : self.boundaryProb.shape[1]
-        ]
-        return np.transpose(
-            np.linalg.solve(
-                np.transpose(np.subtract(np.identity(l), self.subMats.neutsMat)),
-                np.transpose(xc),
-            )
-        )
+        return self.__levelSum
 
     def __waitDistPH(self, type: str) -> ph.dist:
         """
@@ -1217,6 +1215,7 @@ class model:
             Sc, Ac = self.__allBusyMatrices()
             nSerStates = Sc.shape[0]
             identS = np.identity(nSerStates)
+            ScDense = _sparse.dense(Sc)
             alpha = np.asarray(self.queue.arrivalInitDistribution, dtype=float)
             exitRates = np.asarray(self.queue.arrivalExitRates, dtype=float)
 
@@ -1227,18 +1226,18 @@ class model:
                     -self.subMats.createCornerMatrix(), np.kron(exitRates, identS)
                 ),
             )
-            T = Sc + np.matmul(hMat, Ac)
+            T = ScDense + hMat @ Ac
 
-            # the service state in all-busy time
-            v = np.matmul(
-                self.__levelSumDist(),
-                np.kron(np.ones((self.queue.nPhasesArrival(), 1)), identS),
-            ).ravel()
+            # the service state in all-busy time, summed over the arrival phases
+            # (the outer index)
+            v = np.reshape(
+                self.__levelSumDist(), (self.queue.nPhasesArrival(), nSerStates)
+            ).sum(axis=0)
             pB = np.sum(v)
             a = v / pB
 
             # the actual waiting time, by time reversal on the service states in use
-            phi = np.matmul(T - Sc, np.ones(nSerStates))
+            phi = np.matmul(T - ScDense, np.ones(nSerStates))
             pWait = pB * np.dot(a, phi) / self.arrivalRate
             keep = a > 1e-12 * np.max(a)
             aKeep = a[keep]
@@ -1312,6 +1311,9 @@ class model:
         attribute uniformizationTerms and extended by __extendRamaswamiSeries as far
         as a calculation needs. Far out in the series, d_n falls below the smallest
         floating-point number, so H_n is rescaled and log(d_n) is stored as well.
+        The recursion is carried out on the transposes, H_{n+1}' = P' H_n' +
+        P0' (R H_n)', with P' and P0' sparse (dense when small), since products of
+        a sparse matrix with a dense, C-contiguous matrix are the fastest.
 
         Args:
             type (str): "actual" for the waiting time of arriving customers, or
@@ -1320,8 +1322,8 @@ class model:
         Returns:
             dict: The series: theta ("theta"), the coefficients derived so far
                 ("d") and their logarithms ("logd"), as lists, and the recursion:
-                the matrices "H" (rescaled), "P", "P0" and "left", and the
-                logarithm of the scale of H ("logScale").
+                the matrices "HT" (H', rescaled), "PT" (P'), "P0T" (P0') and
+                "left", and the logarithm of the scale of H ("logScale").
 
         References:
             Ramaswami, V., & Lucantoni, D. M. (1985). Algorithms for the
@@ -1334,9 +1336,9 @@ class model:
             nSerStates = Sc.shape[0]
             identS = np.identity(nSerStates)
 
-            # the uniformized all-busy service process
-            theta = np.max(-np.diag(Sc))
-            P = identS + Sc / theta
+            # the uniformized all-busy service process, transposed
+            theta = np.max(-Sc.diagonal())
+            P = _sparse.identity(nSerStates) + Sc / theta
             P0 = Ac / theta
 
             # weights of the arrival phases
@@ -1347,18 +1349,18 @@ class model:
                 )
             else:
                 weights = np.ones((self.queue.nPhasesArrival(), 1))
-            H = np.kron(weights, identS)
+            HT = np.kron(np.transpose(weights), identS)
 
             # the level sums, x_c (I-R)^-1
             left = self.__levelSumDist()
-            d0 = np.matmul(np.matmul(left, H), np.ones(nSerStates)).item()
+            d0 = np.matmul(np.matmul(HT, left), np.ones(nSerStates)).item()
             self.uniformizationTerms[type] = {
                 "theta": theta,
                 "d": [d0],
                 "logd": [math.log(d0) if d0 > 0 else -math.inf],
-                "H": H,
-                "P": P,
-                "P0": P0,
+                "HT": HT,
+                "PT": _sparse.forProducts(P.T),
+                "P0T": _sparse.forProducts(P0.T),
                 "left": left,
                 "logScale": 0.0,
             }
@@ -1384,17 +1386,23 @@ class model:
                 "The uniformization series did not reach the tolerance within "
                 f"{maxTerms} terms."
             )
-        R = self.subMats.neutsMat
-        H = series["H"]
-        H = np.matmul(H, series["P"]) + np.matmul(np.matmul(R, H), series["P0"])
+        HT = series["HT"]
+        # (R H)' = H' R', using only the rows of R that are not zero
+        if self.__neutsRows is None:
+            RHT = np.matmul(HT, np.transpose(self.__neutsTop))
+        else:
+            RHT = np.zeros_like(HT)
+            RHT[:, self.__neutsRows] = np.matmul(HT, np.transpose(self.__neutsTop))
+        # H' P + (R H)' P0, transposed
+        HT = series["PT"] @ HT + series["P0T"] @ RHT
         # rescale H before its elements fall below the smallest floating-point
         # number
-        largest = np.max(H)
+        largest = np.max(HT)
         if 0 < largest < 1e-200:
-            H = H / largest
+            HT = HT / largest
             series["logScale"] += math.log(largest)
-        series["H"] = H
-        value = np.matmul(np.matmul(series["left"], H), np.ones(H.shape[1])).item()
+        series["HT"] = HT
+        value = np.matmul(np.matmul(HT, series["left"]), np.ones(HT.shape[0])).item()
         if value > 0:
             series["logd"].append(math.log(value) + series["logScale"])
             series["d"].append(value * math.exp(series["logScale"]))
