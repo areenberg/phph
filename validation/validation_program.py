@@ -32,24 +32,24 @@ servers = 15
 #Arrival parameters
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[1.0,0.0,0.0,0.0,0.0]])
+arrivalInitDistribution = np.array([[1.0,0.0,0.0,0.0,0.0]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-0.9*servers*5,0.9*servers*5,0.0,0.0,0.0],
-                              [0.0,-0.9*servers*5,0.9*servers*5,0.0,0.0],
-                              [0.0,0.0,-0.9*servers*5,0.9*servers*5,0.0],
-                              [0.0,0.0,0.0,-0.9*servers*5,0.9*servers*5],
-                              [0.0,0.0,0.0,0.0,-0.9*servers*5]])
+arrivalGenerator = np.array([[-0.9*servers*5,0.9*servers*5,0.0,0.0,0.0],
+                             [0.0,-0.9*servers*5,0.9*servers*5,0.0,0.0],
+                             [0.0,0.0,-0.9*servers*5,0.9*servers*5,0.0],
+                             [0.0,0.0,0.0,-0.9*servers*5,0.9*servers*5],
+                             [0.0,0.0,0.0,0.0,-0.9*servers*5]])
 
 #Service parameters
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(24+math.sqrt(468))/54,
-                                      1-((24+math.sqrt(468))/54)]])
+serviceInitDistribution = np.array([[(24+math.sqrt(468))/54,
+                                     1-((24+math.sqrt(468))/54)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-3*serviceInitDistribution[0, 0],0.0],
-                              [0.0,-1.5*serviceInitDistribution[0, 1]]])
+serviceGenerator = np.array([[-3*serviceInitDistribution[0, 0],0.0],
+                             [0.0,-1.5*serviceInitDistribution[0, 1]]])
 
 #Create the model
 mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
@@ -59,25 +59,31 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 print("E_5 / H_2 / 15")
 
 #Expected waiting time, E[W] (actual)
-print(mdl.meanWaitingTime())
+print(mdl.meanwaitingtime())
 #phph: 0.895427
 #de Smit: 0.8943
 #Ramaswami & Lucantoni: 0.89540
+#Variance of the waiting time, Var[W] (actual)
+print(mdl.varwaitingtime())
+#phph: 2.396600
+#de Smit: 2.3966
+#Ramaswami & Lucantoni: NA
+
 
 #Probability of not waiting, P(W=0) (actual)
-print(1-mdl.probWait())
+print(1-mdl.probwait())
 #phph: 0.434633
 #de Smit: 0.4346
 #Ramaswami & Lucantoni: 0.434622
 
 #P(W>7.0550) P(W>4.1200) P(W>2.8563) (actual)
-print(mdl.waitDist(7.0550),mdl.waitDist(4.1200),mdl.waitDist(2.8563))
+print(mdl.waitdist(7.0550),mdl.waitdist(4.1200),mdl.waitdist(2.8563))
 #phph: 0.010000 0.049999 0.100001
 #de Smit: 0.01 0.05 0.10
 #Ramaswami & Lucantoni: NA
 
 #Expected number of customers in system, E[C] (continuous time)
-print(mdl.meanOccupancy())
+print(mdl.meanoccupancy(type="virtual"))
 #phph: 25.58827
 #de Smit: 25.588
 #Ramaswami & Lucantoni: NA
@@ -92,21 +98,21 @@ servers = 15
 #Arrival parameters
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[1.0,0.0]])
+arrivalInitDistribution = np.array([[1.0,0.0]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-0.9*servers*2,0.9*servers*2],
-                              [0.0,-0.9*servers*2]])
+arrivalGenerator = np.array([[-0.9*servers*2,0.9*servers*2],
+                             [0.0,-0.9*servers*2]])
 
 #Service parameters
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(24+math.sqrt(468))/54,
-                                      1-((24+math.sqrt(468))/54)]])
+serviceInitDistribution = np.array([[(24+math.sqrt(468))/54,
+                                     1-((24+math.sqrt(468))/54)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-3*serviceInitDistribution[0, 0],0.0],
-                              [0.0,-1.5*serviceInitDistribution[0, 1]]])
+serviceGenerator = np.array([[-3*serviceInitDistribution[0, 0],0.0],
+                             [0.0,-1.5*serviceInitDistribution[0, 1]]])
 
 #Create the model
 mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
@@ -116,25 +122,31 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 print("E_2 / H_2 / 15")
 
 #Expected waiting time, E[W] (actual)
-print(mdl.meanWaitingTime())
+print(mdl.meanwaitingtime())
 #phph: 0.977745
 #de Smit: 0.9777
 #Ramaswami & Lucantoni: 0.97773  
+#Variance of the waiting time, Var[W] (actual)
+print(mdl.varwaitingtime())
+#phph: 2.716209
+#de Smit: 2.7162
+#Ramaswami & Lucantoni: NA
+
 
 #Probability of not waiting, P(W=0) (actual)
-print(1-mdl.probWait())
+print(1-mdl.probwait())
 #phph: 0.409896
 #de Smit: 0.4099
 #Ramaswami & Lucantoni: 0.409876
 
 #P(W>7.4924) P(W>4.4048) P(W>3.0753) (actual)
-print(mdl.waitDist(7.4924),mdl.waitDist(4.4048),mdl.waitDist(3.0753))
+print(mdl.waitdist(7.4924),mdl.waitdist(4.4048),mdl.waitdist(3.0753))
 #phph: 0.010000 0.049999 0.100001
 #de Smit: 0.01 0.05 0.10
 #Ramaswami & Lucantoni: NA
 
 #Expected number of customers in system, E[C] (continuous time)
-print(mdl.meanOccupancy())
+print(mdl.meanoccupancy(type="virtual"))
 #phph: 26.69956
 #de Smit: 26.700
 #Ramaswami & Lucantoni: NA
@@ -149,20 +161,20 @@ servers = 15
 #Arrival parameters
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[1.0]])
+arrivalInitDistribution = np.array([[1.0]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-0.9*servers]])
+arrivalGenerator = np.array([[-0.9*servers]])
 
 #Service parameters
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(24+math.sqrt(468))/54,
-                                      1-((24+math.sqrt(468))/54)]])
+serviceInitDistribution = np.array([[(24+math.sqrt(468))/54,
+                                     1-((24+math.sqrt(468))/54)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-3*serviceInitDistribution[0, 0],0.0],
-                              [0.0,-1.5*serviceInitDistribution[0, 1]]])
+serviceGenerator = np.array([[-3*serviceInitDistribution[0, 0],0.0],
+                             [0.0,-1.5*serviceInitDistribution[0, 1]]])
 
 #Create the model
 mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
@@ -172,25 +184,31 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 print("M / H_2 / 15")
 
 #Expected waiting time, E[W] (actual)
-print(mdl.meanWaitingTime())
+print(mdl.meanwaitingtime())
 #phph: 1.11609 
 #de Smit: 1.1161
 #Ramaswami & Lucantoni: 1.11606
+#Variance of the waiting time, Var[W] (actual)
+print(mdl.varwaitingtime())
+#phph: 3.291257
+#de Smit: 3.2913
+#Ramaswami & Lucantoni: NA
+
 
 #Probability of not waiting, P(W=0) (actual)
-print(1-mdl.probWait())
+print(1-mdl.probwait())
 #phph: 0.375117
 #de Smit: 0.3751
 #Ramaswami & Lucantoni: 0.375084
 
 #P(W>8.2209) P(W>4.8783) P(W>3.4390) (actual)
-print(mdl.waitDist(8.2209),mdl.waitDist(4.8783),mdl.waitDist(3.4390))
+print(mdl.waitdist(8.2209),mdl.waitdist(4.8783),mdl.waitdist(3.4390))
 #phph: 0.010000 0.050001 0.100002
 #de Smit: 0.01 0.05 0.10
 #Ramaswami & Lucantoni: NA
 
 #Expected number of customers in system, E[C] (continuous time)
-print(mdl.meanOccupancy())
+print(mdl.meanoccupancy(type="virtual"))
 #phph: 28.56718
 #de Smit: 28.567
 #Ramaswami & Lucantoni: NA
@@ -205,22 +223,22 @@ servers = 15
 #Arrival parameters
 
 #Initial distribution
-arrivalInitDistribution = np.matrix([[0.90824829,1-0.90824829]])
+arrivalInitDistribution = np.array([[0.90824829,1-0.90824829]])
 
 #Phase-type generator
-arrivalGenerator = np.matrix([[-24.52270384,0.0],
-                              [0.0,-2.477296157]])
+arrivalGenerator = np.array([[-24.52270384,0.0],
+                             [0.0,-2.477296157]])
 
 
 #Service parameters
 
 #Initial distribution
-serviceInitDistribution = np.matrix([[(24+math.sqrt(468))/54,
-                                      1-((24+math.sqrt(468))/54)]])
+serviceInitDistribution = np.array([[(24+math.sqrt(468))/54,
+                                     1-((24+math.sqrt(468))/54)]])
 
 #Phase-type generator
-serviceGenerator = np.matrix([[-3*serviceInitDistribution[0, 0],0.0],
-                              [0.0,-1.5*serviceInitDistribution[0, 1]]])
+serviceGenerator = np.array([[-3*serviceInitDistribution[0, 0],0.0],
+                             [0.0,-1.5*serviceInitDistribution[0, 1]]])
 
 #Create the model
 mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
@@ -230,25 +248,31 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 print("H_2 / H_2 / 15")
 
 #Expected waiting time, E[W] (actual)
-print(mdl.meanWaitingTime())
+print(mdl.meanwaitingtime())
 #phph: 2.195077
 #de Smit: 2.1951
 #Ramaswami & Lucantoni: 2.19318  
+#Variance of the waiting time, Var[W] (actual)
+print(mdl.varwaitingtime())
+#phph: 9.441375
+#de Smit: 9.4414
+#Ramaswami & Lucantoni: NA
+
 
 #Probability of not waiting, P(W=0) (actual)
-print(1-mdl.probWait())
+print(1-mdl.probwait())
 #phph: 0.242127
 #de Smit: 0.2421
 #Ramaswami & Lucantoni: 0.242164
 
 #P(W>13.7846) P(W>8.4791) P(W>6.1941) (actual)
-print(mdl.waitDist(13.7846),mdl.waitDist(8.4791),mdl.waitDist(6.1941))
+print(mdl.waitdist(13.7846),mdl.waitdist(8.4791),mdl.waitdist(6.1941))
 #phph: 0.010000 0.050000 0.100000 
 #de Smit: 0.01 0.05 0.10
 #Ramaswami & Lucantoni: NA
 
 #Expected number of customers in system, E[C] (continuous time)
-print(mdl.meanOccupancy())
+print(mdl.meanoccupancy(type="virtual"))
 #phph: 43.13353
 #de Smit: 43.133
 #Ramaswami & Lucantoni: NA
