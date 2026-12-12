@@ -11,7 +11,7 @@ from scipy.sparse.linalg import splu
 
 # matrices with fewer rows or columns than this are kept dense in the products
 # that are repeated many times, where SciPy's overhead makes sparse slower
-DENSE_LIMIT = 128
+denselimit = 128
 
 
 def csr(mat) -> sp.csr_array:
@@ -71,10 +71,10 @@ def diagonal(values: np.array) -> sp.csr_array:
     return sp.csr_array((values, (idx, idx)), shape=(values.size, values.size))
 
 
-def forProducts(mat):
+def forproducts(mat):
     """
     Returns a matrix in the format that is fastest for many repeated products
-    mat @ X with a dense, C-contiguous X: dense below DENSE_LIMIT rows or columns
+    mat @ X with a dense, C-contiguous X: dense below denselimit rows or columns
     and CSR otherwise.
 
     Args:
@@ -83,7 +83,7 @@ def forProducts(mat):
     Returns:
         np.array or sp.csr_array: The matrix.
     """
-    if min(mat.shape) < DENSE_LIMIT:
+    if min(mat.shape) < denselimit:
         return dense(mat)
     return csr(mat)
 
@@ -103,7 +103,7 @@ def dense(mat) -> np.array:
     return np.asarray(mat, dtype=float)
 
 
-def rowSums(mat) -> np.array:
+def rowsums(mat) -> np.array:
     """
     Returns the row sums of a matrix.
 
@@ -116,7 +116,7 @@ def rowSums(mat) -> np.array:
     return np.asarray(mat.sum(axis=1), dtype=float).ravel()
 
 
-def nonzeroRows(mat) -> np.array:
+def nonzerorows(mat) -> np.array:
     """
     Returns the indices of the rows of a matrix that hold a non-zero element.
 
@@ -126,10 +126,10 @@ def nonzeroRows(mat) -> np.array:
     Returns:
         np.array: The row indices (1-D array).
     """
-    return np.flatnonzero(rowSums(abs(mat)))
+    return np.flatnonzero(rowsums(abs(mat)))
 
 
-def nonzeroCols(mat) -> np.array:
+def nonzerocols(mat) -> np.array:
     """
     Returns the indices of the columns of a matrix that hold a non-zero element.
 
@@ -142,45 +142,45 @@ def nonzeroCols(mat) -> np.array:
     return np.flatnonzero(np.asarray(abs(mat).sum(axis=0), dtype=float).ravel())
 
 
-def rightSolveRows(mat, solveMat) -> tuple:
+def rightsolverows(mat, solvemat) -> tuple:
     """
-    Returns the rows of mat solveMat^-1 that are not zero, i.e. those where mat
-    holds a non-zero element. solveMat is factorized with sparse LU if it is
+    Returns the rows of mat solvemat^-1 that are not zero, i.e. those where mat
+    holds a non-zero element. solvemat is factorized with sparse LU if it is
     sparse and with dense LU otherwise.
 
     Args:
         mat: The left matrix, dense (np.array) or sparse.
-        solveMat: The square matrix to invert, dense (np.array) or sparse.
+        solvemat: The square matrix to invert, dense (np.array) or sparse.
 
     Returns:
         tuple: The indices of the rows (1-D array) and the rows of the product
             (dense matrix with one row per index).
     """
-    rows = nonzeroRows(mat)
+    rows = nonzerorows(mat)
     if rows.size == 0:
-        return rows, np.zeros((0, solveMat.shape[0]))
-    # x solveMat = m  <=>  solveMat' x' = m'
+        return rows, np.zeros((0, solvemat.shape[0]))
+    # x solvemat = m  <=>  solvemat' x' = m'
     rhs = np.ascontiguousarray(dense(mat[rows, :]).T)
-    if sp.issparse(solveMat):
-        sol = splu(sp.csc_array(solveMat.T)).solve(rhs)
+    if sp.issparse(solvemat):
+        sol = splu(sp.csc_array(solvemat.T)).solve(rhs)
     else:
-        sol = np.linalg.solve(np.transpose(solveMat), rhs)
+        sol = np.linalg.solve(np.transpose(solvemat), rhs)
     return rows, np.ascontiguousarray(sol.T)
 
 
-def rightSolve(mat, solveMat) -> np.array:
+def rightsolve(mat, solvemat) -> np.array:
     """
-    Returns mat solveMat^-1 as a dense matrix. The rows of mat that are zero give
-    zero rows, so only the other rows are solved for (see rightSolveRows).
+    Returns mat solvemat^-1 as a dense matrix. The rows of mat that are zero give
+    zero rows, so only the other rows are solved for (see rightsolverows).
 
     Args:
         mat: The left matrix, dense (np.array) or sparse.
-        solveMat: The square matrix to invert, dense (np.array) or sparse.
+        solvemat: The square matrix to invert, dense (np.array) or sparse.
 
     Returns:
-        np.array: The product mat solveMat^-1 (matrix).
+        np.array: The product mat solvemat^-1 (matrix).
     """
-    rows, block = rightSolveRows(mat, solveMat)
-    out = np.zeros((mat.shape[0], solveMat.shape[0]))
+    rows, block = rightsolverows(mat, solvemat)
+    out = np.zeros((mat.shape[0], solvemat.shape[0]))
     out[rows, :] = block
     return out

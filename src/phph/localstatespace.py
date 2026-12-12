@@ -1,9 +1,9 @@
 import numpy as np
 from scipy.special import comb
-from phph.Queue import Queue
+from phph.queue import _queue
 
 
-class LocalStateSpace:
+class _localstatespace:
     """
     Generates and compares the states of a level in the quasi-birth-death (QBD)
     process. A state is a list [s, i], where s holds the number of busy servers
@@ -11,19 +11,19 @@ class LocalStateSpace:
     (int).
     """
 
-    def __init__(self, queue: Queue) -> None:
+    def __init__(self, queue: _queue) -> None:
         """
         Initializes the local state space.
 
         Args:
-            queue (Queue): The queue the state space belongs to.
+            queue (_queue): The queue the state space belongs to.
         """
         self.queue = queue
 
-    def generateStateSpace(self, l: int) -> None:
+    def generatestatespace(self, l: int) -> None:
         """
         Generates the states of level l by combining every service state with every
-        arrival phase. The states are stored in the attribute stateSpace.
+        arrival phase. The states are stored in the attribute statespace.
 
         Args:
             l (int): The level, i.e. the number of customers in the system.
@@ -33,17 +33,17 @@ class LocalStateSpace:
         """
 
         # the local state space
-        self.stateSpace = []
+        self.statespace = []
         # service level state space
-        s = self.serviceStateSpace(l)
+        s = self.servicestatespace(l)
 
         # combine arrival state with service level
         # state space
-        for i in range(self.queue.nPhasesArrival()):
-            for j in range(self.serviceSpaceSize(l)):
-                self.stateSpace.append([s[j,], i])
+        for i in range(self.queue.nphasesarrival()):
+            for j in range(self.servicespacesize(l)):
+                self.statespace.append([s[j,], i])
 
-    def serviceSpaceSize(self, l: int) -> int:
+    def servicespacesize(self, l: int) -> int:
         """
         Returns the number of service states at level l, i.e. the number of ways the
         busy servers can be distributed over the service phases.
@@ -57,20 +57,20 @@ class LocalStateSpace:
 
         if l >= self.queue.servers:
             z = comb(
-                self.queue.servers + self.queue.nPhasesService() - 1,
-                self.queue.nPhasesService() - 1,
+                self.queue.servers + self.queue.nphasesservice() - 1,
+                self.queue.nphasesservice() - 1,
                 exact=True,
             )
         else:
             z = comb(
-                l + self.queue.nPhasesService() - 1,
-                self.queue.nPhasesService() - 1,
+                l + self.queue.nphasesservice() - 1,
+                self.queue.nphasesservice() - 1,
                 exact=True,
             )
 
         return z
 
-    def serviceStateSpace(self, l: int) -> np.array:
+    def servicestatespace(self, l: int) -> np.array:
         """
         Returns the service states at level l. Each row holds the number of busy
         servers in each service phase.
@@ -87,8 +87,8 @@ class LocalStateSpace:
         else:
             x = l
 
-        size = self.serviceSpaceSize(l)
-        d = (size, self.queue.nPhasesService())
+        size = self.servicespacesize(l)
+        d = (size, self.queue.nphasesservice())
         s = np.zeros(d)
         s[0, 0] = x
         if size > 1:
@@ -96,7 +96,7 @@ class LocalStateSpace:
             for i in range(1, size):
                 s[i,] = s[i - 1,]
                 sw = 1
-                for j in reversed(range(1, self.queue.nPhasesService())):
+                for j in reversed(range(1, self.queue.nphasesservice())):
                     if sw == 1 and smAll < x:
                         s[i, j] = s[i - 1, j] + 1
                         smAll += 1
@@ -108,7 +108,7 @@ class LocalStateSpace:
                 s[i, 0] = x - smAll
         return s
 
-    def serviceJumpOne(self, s1: list, s2: list) -> list:
+    def servicejumpone(self, s1: list, s2: list) -> list:
         """
         Returns the start and end phase of a server changing phase between the
         states s1 and s2, which must have the same arrival phase.
@@ -146,7 +146,7 @@ class LocalStateSpace:
         else:
             return [-1, -1]
 
-    def serviceIncreaseOne(self, s1: list, s2: list) -> int:
+    def serviceincreaseone(self, s1: list, s2: list) -> int:
         """
         Returns the phase of the server that becomes busy between the states s1
         and s2.
@@ -176,7 +176,7 @@ class LocalStateSpace:
         else:
             return -1
 
-    def serviceReduceOne(self, s1: list, s2: list) -> int:
+    def servicereduceone(self, s1: list, s2: list) -> int:
         """
         Returns the phase of the server that becomes idle between the states s1 and
         s2, which must have the same arrival phase.
@@ -209,7 +209,7 @@ class LocalStateSpace:
         else:
             return -1
 
-    def arrivalJumpOne(self, s1: list, s2: list) -> list:
+    def arrivaljumpone(self, s1: list, s2: list) -> list:
         """
         Returns the start and end phase of the arrival process between the states s1
         and s2, which must have the same service state.
@@ -233,7 +233,7 @@ class LocalStateSpace:
         else:
             return [-1, -1]
 
-    def noChange(self, s1: list, s2: list) -> bool:
+    def nochange(self, s1: list, s2: list) -> bool:
         """
         Checks whether the states s1 and s2 are the same.
 

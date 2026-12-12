@@ -72,9 +72,9 @@ for vectorForm, matrixForm, serversForm in inputForms:
     mdlInput = phph.model(vectorForm(arrivalInitDistribution),matrixForm(arrivalGenerator),
                           vectorForm(serviceInitDistribution),matrixForm(serviceGenerator),
                           serversForm)
-    diffInputs.append(abs(mdlInput.meanWaitingTime()-mdl.meanWaitingTime()))
-    diffInputs.append(abs(mdlInput.waitDist(1)-mdl.waitDist(1)))
-    diffInputs.append(abs(mdlInput.probK(servers+1)-mdl.probK(servers+1)))
+    diffInputs.append(abs(mdlInput.meanwaitingtime()-mdl.meanwaitingtime()))
+    diffInputs.append(abs(mdlInput.waitdist(1)-mdl.waitdist(1)))
+    diffInputs.append(abs(mdlInput.probk(servers+1)-mdl.probk(servers+1)))
 print(np.max(diffInputs))
 
 #Invalid parameters and options must raise an exception of the right type,
@@ -133,8 +133,8 @@ parameters = (arrivalInitDistribution,arrivalGenerator,serviceInitDistribution,s
 mdlErrors = phph.model(*parameters,servers)
 errorCases = (
     #options of the model
-    (ValueError, lambda: phph.model(*parameters,servers,neutsMethod="unknown")),
-    (ValueError, lambda: phph.model(*parameters,servers,boundaryMethod="unknown")),
+    (ValueError, lambda: phph.model(*parameters,servers,neutsmethod="unknown")),
+    (ValueError, lambda: phph.model(*parameters,servers,boundarymethod="unknown")),
     (ValueError, lambda: phph.model(*parameters,servers,eps=0)),
     (TypeError, lambda: phph.model(*parameters,servers,eps="1e-9")),
     #number of servers, and an unstable queue (load 3/2)
@@ -152,42 +152,42 @@ errorCases = (
     #Neuts' matrix cannot converge to a tolerance below the rounding error
     (RuntimeError, lambda: phph.model(*parameters,servers,eps=1e-30)),
     #arguments of the metrics
-    (ValueError, lambda: mdlErrors.waitDist(1,method="unknown")),
-    (ValueError, lambda: mdlErrors.waitDist(1,type="unknown")),
-    (ValueError, lambda: mdlErrors.waitDist(-1)),
-    (ValueError, lambda: mdlErrors.waitDist(float("nan"))),
-    (TypeError, lambda: mdlErrors.waitDist("1")),
-    (ValueError, lambda: mdlErrors.waitDistParameters(type="unknown")),
-    (ValueError, lambda: mdlErrors.meanWaitingTime(type="unknown")),
-    (ValueError, lambda: mdlErrors.meanWaitingTime(method="unknown")),
-    (ValueError, lambda: mdlErrors.varWaitingTime(type="unknown")),
-    (ValueError, lambda: mdlErrors.varWaitingTime(method="brute")),
-    (ValueError, lambda: mdlErrors.waitMoment(0)),
-    (ValueError, lambda: mdlErrors.waitMoment(1.5)),
-    (TypeError, lambda: mdlErrors.waitMoment("1")),
-    (ValueError, lambda: mdlErrors.waitMoment(1,type="unknown")),
-    (ValueError, lambda: mdlErrors.waitMoment(1,method="unknown")),
-    (ValueError, lambda: mdlErrors.waitMGF(2.5)),
-    (ValueError, lambda: mdlErrors.waitMGF(2.5,method="ramaswami")),
-    (ValueError, lambda: mdlErrors.waitMGF(float("inf"))),
-    (TypeError, lambda: mdlErrors.waitMGF("1")),
-    (ValueError, lambda: mdlErrors.waitMGF(1,type="unknown")),
-    (ValueError, lambda: mdlErrors.waitMGF(1,method="unknown")),
-    (ValueError, lambda: mdlErrors.meanResponse(type="unknown")),
-    (ValueError, lambda: mdlErrors.meanOccupancy(type="unknown")),
-    (ValueError, lambda: mdlErrors.meanQueueLength(type="unknown")),
-    (ValueError, lambda: mdlErrors.probWait(type="unknown")),
-    (ValueError, lambda: mdlErrors.probEmpty(type="unknown")),
-    (ValueError, lambda: mdlErrors.probK(1,type="unknown")),
-    (ValueError, lambda: mdlErrors.probK(-1)),
-    (ValueError, lambda: mdlErrors.probK(1.5)),
-    (ValueError, lambda: mdlErrors.localStateDist(-1)),
+    (ValueError, lambda: mdlErrors.waitdist(1,method="unknown")),
+    (ValueError, lambda: mdlErrors.waitdist(1,type="unknown")),
+    (ValueError, lambda: mdlErrors.waitdist(-1)),
+    (ValueError, lambda: mdlErrors.waitdist(float("nan"))),
+    (TypeError, lambda: mdlErrors.waitdist("1")),
+    (ValueError, lambda: mdlErrors.waitdistparameters(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanwaitingtime(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanwaitingtime(method="unknown")),
+    (ValueError, lambda: mdlErrors.varwaitingtime(type="unknown")),
+    (ValueError, lambda: mdlErrors.varwaitingtime(method="brute")),
+    (ValueError, lambda: mdlErrors.waitmoment(0)),
+    (ValueError, lambda: mdlErrors.waitmoment(1.5)),
+    (TypeError, lambda: mdlErrors.waitmoment("1")),
+    (ValueError, lambda: mdlErrors.waitmoment(1,type="unknown")),
+    (ValueError, lambda: mdlErrors.waitmoment(1,method="unknown")),
+    (ValueError, lambda: mdlErrors.waitmgf(2.5)),
+    (ValueError, lambda: mdlErrors.waitmgf(2.5,method="ramaswami")),
+    (ValueError, lambda: mdlErrors.waitmgf(float("inf"))),
+    (TypeError, lambda: mdlErrors.waitmgf("1")),
+    (ValueError, lambda: mdlErrors.waitmgf(1,type="unknown")),
+    (ValueError, lambda: mdlErrors.waitmgf(1,method="unknown")),
+    (ValueError, lambda: mdlErrors.meanresponse(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanoccupancy(type="unknown")),
+    (ValueError, lambda: mdlErrors.meanqueuelength(type="unknown")),
+    (ValueError, lambda: mdlErrors.probwait(type="unknown")),
+    (ValueError, lambda: mdlErrors.probempty(type="unknown")),
+    (ValueError, lambda: mdlErrors.probk(1,type="unknown")),
+    (ValueError, lambda: mdlErrors.probk(-1)),
+    (ValueError, lambda: mdlErrors.probk(1.5)),
+    (ValueError, lambda: mdlErrors.localstatedist(-1)),
     #the series of ramaswami and the levels of brute are capped (private methods,
     #called with a cap too small for the tolerance)
-    (RuntimeError, lambda: mdlErrors._model__ramaswamiWaitDist(1,"actual",maxTerms=5)),
-    (RuntimeError, lambda: mdlErrors._model__ramaswamiSum("actual",2,1.0,maxTerms=5)),
-    (RuntimeError, lambda: mdlErrors._model__actualWaitDist(1,maxLevels=5)),
-    (RuntimeError, lambda: mdlErrors._model__virtualWaitDist(1,maxLevels=5)),
+    (RuntimeError, lambda: mdlErrors._model__ramaswamiwaitdist(1,"actual",maxterms=5)),
+    (RuntimeError, lambda: mdlErrors._model__ramaswamisum("actual",2,1.0,maxterms=5)),
+    (RuntimeError, lambda: mdlErrors._model__actualwaitdist(1,maxlevels=5)),
+    (RuntimeError, lambda: mdlErrors._model__virtualwaitdist(1,maxlevels=5)),
 )
 missingErrors = [k for k, (exception, function) in enumerate(errorCases) if not raisesError(exception,function)]
 print(missingErrors)

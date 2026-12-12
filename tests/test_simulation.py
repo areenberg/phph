@@ -110,11 +110,11 @@ queues = (
 )
 
 #Checks per queue
-means = ("meanWaitingTime actual", "meanWaitingTime virtual", "meanResponse actual", "meanResponse virtual",
-         "meanOccupancy actual", "meanOccupancy virtual", "meanQueueLength actual", "meanQueueLength virtual")
-secondMoments = ("waitMoment(2) actual", "waitMoment(2) virtual")
-probabilities = ("probWait actual", "probWait virtual", "probEmpty actual", "probEmpty virtual")
-distributions = ("waitDist actual", "waitDist virtual", "probK actual", "probK virtual")
+means = ("meanwaitingtime actual", "meanwaitingtime virtual", "meanresponse actual", "meanresponse virtual",
+         "meanoccupancy actual", "meanoccupancy virtual", "meanqueuelength actual", "meanqueuelength virtual")
+secondMoments = ("waitmoment(2) actual", "waitmoment(2) virtual")
+probabilities = ("probwait actual", "probwait virtual", "probempty actual", "probempty virtual")
+distributions = ("waitdist actual", "waitdist virtual", "probk actual", "probk virtual")
 
 #Confidence level of each check
 nChecks = len(queues) * (len(means) + len(secondMoments) + len(probabilities) + len(distributions))
@@ -125,7 +125,7 @@ level = 1.0 - significance / nChecks
 #--------------------------------
 
 def isFeasible(initDist, phGen):
-    #checks that (initDist, phGen) is a phase-type distribution
+    #checks that (initdist, phGen) is a phase-type distribution
     if initDist.ndim != 1 or phGen.shape != (initDist.size, initDist.size):
         return False
     if np.any(initDist < 0.0) or abs(np.sum(initDist) - 1.0) > tol:
@@ -268,7 +268,7 @@ def waitBins(mdl, waitType, conditionalMean):
     #bins of the waiting time: no wait, then intervals of the positive waiting time.
     #Bins below minBinProb are merged with the next (the tail with the previous)
     edges = np.concatenate(([0.0], waitBinEdges * conditionalMean, [np.inf]))
-    tail = [scalar(mdl.waitDist(edge, type=waitType)) for edge in edges[:-1]] + [0.0]
+    tail = [scalar(mdl.waitdist(edge, type=waitType)) for edge in edges[:-1]] + [0.0]
 
     bins = [(-np.inf, 0.0, 1.0 - tail[0])]
     lower = 0
@@ -323,9 +323,9 @@ def metric(case, label, name, function, *args, **kwargs):
     try:
         value = scalar(function(*args, **kwargs))
     except Exception as error:
-        sys.exit("Validation test failed. Queue %d (%s): %s raised %s: %s" % (case, label, name, type(error).__name__, error))
+        sys.exit("Validation test failed. _queue %d (%s): %s raised %s: %s" % (case, label, name, type(error).__name__, error))
     if not np.isfinite(value):
-        sys.exit("Validation test failed. Queue %d (%s): %s returned %r." % (case, label, name, value))
+        sys.exit("Validation test failed. _queue %d (%s): %s returned %r." % (case, label, name, value))
     return value
 
 #--------------------------------
@@ -335,7 +335,7 @@ def metric(case, label, name, function, *args, **kwargs):
 for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(queues, start=1):
 
     if not isFeasible(arrInit, arrGen) or not isFeasible(serInit, serGen) or not 0.0 < load < 1.0:
-        sys.exit("Validation test failed. Queue %d (%s) has infeasible parameters." % (case, label))
+        sys.exit("Validation test failed. _queue %d (%s) has infeasible parameters." % (case, label))
 
     rng = np.random.default_rng([seed, case])
 
@@ -347,16 +347,16 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
     try:
         mdl = phph.model(arrInit, arrGen, serInit, serGen, servers)
     except Exception as error:
-        sys.exit("Validation test failed. Queue %d (%s): phph.model raised %s: %s" % (case, label, type(error).__name__, error))
+        sys.exit("Validation test failed. _queue %d (%s): phph.model raised %s: %s" % (case, label, type(error).__name__, error))
 
     theory = {name: metric(case, label, "%s(type='%s')" % tuple(name.split()), getattr(mdl, name.split()[0]), type=name.split()[1]) for name in means}
     theory.update({
-        "probWait actual": metric(case, label, "probWait(type='actual')", mdl.probWait, type="actual"),
-        "probWait virtual": metric(case, label, "probWait(type='virtual')", mdl.probWait, type="virtual"),
-        "probEmpty actual": metric(case, label, "probEmpty(type='actual')", mdl.probEmpty, type="actual"),
-        "probEmpty virtual": metric(case, label, "probEmpty(type='virtual')", mdl.probEmpty, type="virtual"),
-        "waitMoment(2) actual": metric(case, label, "waitMoment(2, type='actual')", mdl.waitMoment, 2, type="actual"),
-        "waitMoment(2) virtual": metric(case, label, "waitMoment(2, type='virtual')", mdl.waitMoment, 2, type="virtual"),
+        "probwait actual": metric(case, label, "probwait(type='actual')", mdl.probwait, type="actual"),
+        "probwait virtual": metric(case, label, "probwait(type='virtual')", mdl.probwait, type="virtual"),
+        "probempty actual": metric(case, label, "probempty(type='actual')", mdl.probempty, type="actual"),
+        "probempty virtual": metric(case, label, "probempty(type='virtual')", mdl.probempty, type="virtual"),
+        "waitmoment(2) actual": metric(case, label, "waitmoment(2, type='actual')", mdl.waitmoment, 2, type="actual"),
+        "waitmoment(2) virtual": metric(case, label, "waitmoment(2, type='virtual')", mdl.waitmoment, 2, type="virtual"),
     })
 
     #Simulate the queue
@@ -365,7 +365,7 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
         arrInit, arrGen, serInit, serGen, servers, horizons, rng)
 
     if not windowOk or not horizonsOk or not coherent:
-        sys.exit("Validation test failed. Queue %d (%s): the simulation is incoherent (window %s, horizons %s, waiting %s)." % (case, label, windowOk, horizonsOk, coherent))
+        sys.exit("Validation test failed. _queue %d (%s): the simulation is incoherent (window %s, horizons %s, waiting %s)." % (case, label, windowOk, horizonsOk, coherent))
 
     #The response time of a Poisson arrival adds a service time to the virtual
     #waiting time, drawn from a random number generator of its own
@@ -373,53 +373,53 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
 
     #Means and probabilities: one value per run
     perRun = {
-        "meanWaitingTime actual": np.mean(wait, axis=1),
-        "meanWaitingTime virtual": np.mean(hWait, axis=1),
-        "meanResponse actual": np.mean(wait + service, axis=1),
-        "meanResponse virtual": np.mean(hWait + hService, axis=1),
-        "meanOccupancy actual": np.mean(seen, axis=1),
-        "meanOccupancy virtual": np.mean(hSeen, axis=1),
-        "meanQueueLength actual": np.mean(np.maximum(seen - servers, 0), axis=1),
-        "meanQueueLength virtual": np.mean(hQueue, axis=1),
-        "waitMoment(2) actual": np.mean(wait**2, axis=1),
-        "waitMoment(2) virtual": np.mean(hWait**2, axis=1),
-        "probWait actual": np.mean(wait > 0.0, axis=1),
-        "probWait virtual": np.mean(hSeen >= servers, axis=1),
-        "probEmpty actual": np.mean(seen == 0, axis=1),
-        "probEmpty virtual": np.mean(hSeen == 0, axis=1),
+        "meanwaitingtime actual": np.mean(wait, axis=1),
+        "meanwaitingtime virtual": np.mean(hWait, axis=1),
+        "meanresponse actual": np.mean(wait + service, axis=1),
+        "meanresponse virtual": np.mean(hWait + hService, axis=1),
+        "meanoccupancy actual": np.mean(seen, axis=1),
+        "meanoccupancy virtual": np.mean(hSeen, axis=1),
+        "meanqueuelength actual": np.mean(np.maximum(seen - servers, 0), axis=1),
+        "meanqueuelength virtual": np.mean(hQueue, axis=1),
+        "waitmoment(2) actual": np.mean(wait**2, axis=1),
+        "waitmoment(2) virtual": np.mean(hWait**2, axis=1),
+        "probwait actual": np.mean(wait > 0.0, axis=1),
+        "probwait virtual": np.mean(hSeen >= servers, axis=1),
+        "probempty actual": np.mean(seen == 0, axis=1),
+        "probempty virtual": np.mean(hSeen == 0, axis=1),
     }
 
     for name in means + secondMoments + probabilities:
         lower, upper = meanInterval(perRun[name], level)
         if not lower <= theory[name] <= upper:
-            sys.exit("Validation test failed. Queue %d (%s): %s is %.6g, outside the confidence interval (%.6g, %.6g)." % (case, label, name, theory[name], lower, upper))
+            sys.exit("Validation test failed. _queue %d (%s): %s is %.6g, outside the confidence interval (%.6g, %.6g)." % (case, label, name, theory[name], lower, upper))
 
     #Chi-square tests of the waiting time distributions (default method), with the
     #bins in units of E[W|W>0]
-    conditionalMean = theory["meanWaitingTime actual"] / theory["probWait actual"]
+    conditionalMean = theory["meanwaitingtime actual"] / theory["probwait actual"]
     for waitType, sample in (("actual", wait), ("virtual", hWait)):
         try:
             bins = waitBins(mdl, waitType, conditionalMean)
         except Exception as error:
-            sys.exit("Validation test failed. Queue %d (%s): waitDist(type='%s') raised %s: %s" % (case, label, waitType, type(error).__name__, error))
+            sys.exit("Validation test failed. _queue %d (%s): waitdist(type='%s') raised %s: %s" % (case, label, waitType, type(error).__name__, error))
         expected = np.array([b[2] for b in bins])
         if len(bins) < 3 or np.any(expected < minBinProb) or abs(np.sum(expected) - 1.0) > tol:
-            sys.exit("Validation test failed. Queue %d (%s): the bins of waitDist %s are not valid (%s)." % (case, label, waitType, expected))
+            sys.exit("Validation test failed. _queue %d (%s): the bins of waitdist %s are not valid (%s)." % (case, label, waitType, expected))
         statistic, critical, dof = chiSquareTest(binFrequencies(sample, bins, False), expected, level)
         if not statistic <= critical:
-            sys.exit("Validation test failed. Queue %d (%s): waitDist %s fails the chi-square test (%.3f > %.3f, %d df)." % (case, label, waitType, statistic, critical, dof))
+            sys.exit("Validation test failed. _queue %d (%s): waitdist %s fails the chi-square test (%.3f > %.3f, %d df)." % (case, label, waitType, statistic, critical, dof))
 
     #Distributions of the number of customers
     for kType, sample in (("actual", seen), ("virtual", hSeen)):
         probs = []
         while 1.0 - sum(probs) >= minBinProb * 1e-3 and len(probs) < 10000:
-            probs.append(metric(case, label, "probK(%d, type='%s')" % (len(probs), kType), mdl.probK, len(probs), type=kType))
+            probs.append(metric(case, label, "probk(%d, type='%s')" % (len(probs), kType), mdl.probk, len(probs), type=kType))
         bins = numberBins(np.array(probs))
         expected = np.array([b[2] for b in bins])
         if len(bins) < 3 or np.any(expected < minBinProb) or abs(np.sum(expected) - 1.0) > tol:
-            sys.exit("Validation test failed. Queue %d (%s): the bins of probK %s are not valid (%s)." % (case, label, kType, expected))
+            sys.exit("Validation test failed. _queue %d (%s): the bins of probk %s are not valid (%s)." % (case, label, kType, expected))
         statistic, critical, dof = chiSquareTest(binFrequencies(sample, bins, True), expected, level)
         if not statistic <= critical:
-            sys.exit("Validation test failed. Queue %d (%s): probK %s fails the chi-square test (%.3f > %.3f, %d df)." % (case, label, kType, statistic, critical, dof))
+            sys.exit("Validation test failed. _queue %d (%s): probk %s fails the chi-square test (%.3f > %.3f, %d df)." % (case, label, kType, statistic, critical, dof))
 
 print("test_simulation passed!")

@@ -212,8 +212,8 @@ def numberDist(source, mdl, kType):
     total = 0.0
     while 1.0 - total >= tailProb:
         if len(probs) == 100000:
-            sys.exit("Validation test failed. %s: probK(type='%s') sums to %.15g after 100000 values." % (source, kType, total))
-        probs.append(float(mdl.probK(len(probs), type=kType)))
+            sys.exit("Validation test failed. %s: probk(type='%s') sums to %.15g after 100000 values." % (source, kType, total))
+        probs.append(float(mdl.probk(len(probs), type=kType)))
         total += probs[-1]
     return np.array(probs)
 
@@ -229,9 +229,9 @@ for label, (arrInit, arrGen) in deSmitArrivals.items():
     for kind in ("actual", "virtual"):
         #Waiting time
         values = {
-            "EW": mdl.meanWaitingTime(type=kind),
-            "VarW": mdl.varWaitingTime(type=kind),
-            "P(W=0)": 1.0 - mdl.probWait(type=kind),
+            "EW": mdl.meanwaitingtime(type=kind),
+            "VarW": mdl.varwaitingtime(type=kind),
+            "P(W=0)": 1.0 - mdl.probwait(type=kind),
         }
         for name, published in zip(waitColumns, deSmitWait[kind][label]):
             if (kind, label, name) in deSmitMisprints:
@@ -241,7 +241,7 @@ for label, (arrInit, arrGen) in deSmitArrivals.items():
                 #P(W > gamma - unit) >= p >= P(W > gamma + unit)
                 prob = float(name[len("gamma"):])
                 gamma, width = float(published), maxUnits * unit(published)
-                above, below = mdl.waitDist(gamma - width, type=kind), mdl.waitDist(gamma + width, type=kind)
+                above, below = mdl.waitdist(gamma - width, type=kind), mdl.waitdist(gamma + width, type=kind)
                 if not above >= prob >= below:
                     sys.exit("Validation test failed. %s: %s (type='%s') is not %s as published (P(W > %.10g) is %.10g and P(W > %.10g) is %.10g)." % (source, name, kind, published, gamma - width, above, gamma + width, below))
             else:
@@ -252,12 +252,12 @@ for label, (arrInit, arrGen) in deSmitArrivals.items():
         customers = np.arange(probs.size)
         waiting = np.maximum(customers - deSmitServers, 0)
         values = {
-            "EQ": mdl.meanQueueLength(type=kind),
+            "EQ": mdl.meanqueuelength(type=kind),
             "VarQ": probs @ waiting**2 - (probs @ waiting) ** 2,
             "P(Q=0)": np.sum(probs[:deSmitServers + 1]),
-            "EC": mdl.meanOccupancy(type=kind),
+            "EC": mdl.meanoccupancy(type=kind),
             "VarC": probs @ customers**2 - (probs @ customers) ** 2,
-            "P(C=0)": mdl.probEmpty(type=kind),
+            "P(C=0)": mdl.probempty(type=kind),
         }
         for name, published in zip(numberColumns, deSmitNumber[kind][label]):
             if (kind, label, name) in deSmitMisprints:
@@ -269,9 +269,9 @@ for servers, load, cs2, probWait, conditionalMean, conditionalCV in groenevelt:
     source = "Groenevelt et al. (1984), M/H2/%d with load %g and cs2 %g" % (servers, load, cs2)
     serInit, serGen = balancedH2(cs2, 1.0)
     mdl = newModel(source, np.array([1.0]), np.array([[-load * servers]]), serInit, serGen, servers)
-    prob = mdl.probWait()
-    mean = mdl.meanWaitingTime() / prob
-    secondMoment = mdl.waitMoment(2) / prob
+    prob = mdl.probwait()
+    mean = mdl.meanwaitingtime() / prob
+    secondMoment = mdl.waitmoment(2) / prob
     check(source, "P(W>0)", float(prob), probWait)
     check(source, "E[W|W>0]", float(mean), conditionalMean)
     check(source, "the coefficient of variation of W given W>0", float(math.sqrt(secondMoment - mean**2) / mean), conditionalCV)

@@ -115,52 +115,52 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 #--------------------------------
 
 #Expected waiting time, E[W], difference
-diffExpected = abs(mdl.meanWaitingTime()-meanWaitingTimeMMC(3,1,servers))
+diffExpected = abs(mdl.meanwaitingtime()-meanWaitingTimeMMC(3,1,servers))
 print(diffExpected)
 
 #Expected number of customers in system, E[C], difference
-diffOccupancy = abs(mdl.meanOccupancy()-meanOccupancyMMC(3,1,servers))
+diffOccupancy = abs(mdl.meanoccupancy()-meanOccupancyMMC(3,1,servers))
 print(diffOccupancy)
 
 #Probability that the system is empty, P(C=0), difference
-diffProbEmpty = abs(mdl.probEmpty()-probEmptyMMC(3,1,servers))
+diffProbEmpty = abs(mdl.probempty()-probEmptyMMC(3,1,servers))
 print(diffProbEmpty)
 
 #E[W], E[W]+E[S], E[C] and E[Q] difference for both types (observed by the
 #customers and by Poisson arrivals, equal when the arrivals are Poisson), largest
 diffMeanTypes = []
 for meanType in ("actual","virtual"):
-    diffMeanTypes.append(abs(mdl.meanWaitingTime(type=meanType)-meanWaitingTimeMMC(3,1,servers)))
-    diffMeanTypes.append(abs(mdl.meanResponse(type=meanType)-(meanWaitingTimeMMC(3,1,servers)+1)))
-    diffMeanTypes.append(abs(mdl.meanOccupancy(type=meanType)-meanOccupancyMMC(3,1,servers)))
-    diffMeanTypes.append(abs(mdl.meanQueueLength(type=meanType)-3*meanWaitingTimeMMC(3,1,servers)))
+    diffMeanTypes.append(abs(mdl.meanwaitingtime(type=meanType)-meanWaitingTimeMMC(3,1,servers)))
+    diffMeanTypes.append(abs(mdl.meanresponse(type=meanType)-(meanWaitingTimeMMC(3,1,servers)+1)))
+    diffMeanTypes.append(abs(mdl.meanoccupancy(type=meanType)-meanOccupancyMMC(3,1,servers)))
+    diffMeanTypes.append(abs(mdl.meanqueuelength(type=meanType)-3*meanWaitingTimeMMC(3,1,servers)))
 print(np.max(diffMeanTypes))
 
 #Probability of waiting longer than t=1 time units, P(W>t), difference
-diffWait = abs(mdl.waitDist(1)-waitDistMMC(3,1,servers,1))
+diffWait = abs(mdl.waitdist(1)-waitDistMMC(3,1,servers,1))
 print(diffWait)
 
-#P(W>t) difference for each method of waitDist and both types (the actual
+#P(W>t) difference for each method of waitdist and both types (the actual
 #and virtual waiting times are equal when the arrivals are Poisson), largest
 diffWaitMethods = []
 for method in ("asmussen","ramaswami","brute"):
     for waitType in ("actual","virtual"):
-        diffWaitMethods.append(abs(mdl.waitDist(1,type=waitType,method=method)-waitDistMMC(3,1,servers,1)))
+        diffWaitMethods.append(abs(mdl.waitdist(1,type=waitType,method=method)-waitDistMMC(3,1,servers,1)))
 print(np.max(diffWaitMethods))
 
 #E[W^k] for k up to 4, E[W], Var[W] and E[exp(sW)] at s=-1, 1 and 1.5 (below the
 #decay rate of 2) difference for each method and both types, largest
 diffWaitMoments = []
 for waitType in ("actual","virtual"):
-    diffWaitMoments.append(abs(mdl.meanWaitingTime(type=waitType,method="little")-meanWaitingTimeMMC(3,1,servers)))
+    diffWaitMoments.append(abs(mdl.meanwaitingtime(type=waitType,method="little")-meanWaitingTimeMMC(3,1,servers)))
 for method in ("asmussen","ramaswami"):
     for waitType in ("actual","virtual"):
         for k in range(1,5):
-            diffWaitMoments.append(abs(mdl.waitMoment(k,type=waitType,method=method)-waitMomentMMC(3,1,servers,k)))
-        diffWaitMoments.append(abs(mdl.meanWaitingTime(type=waitType,method=method)-meanWaitingTimeMMC(3,1,servers)))
-        diffWaitMoments.append(abs(mdl.varWaitingTime(type=waitType,method=method)-(waitMomentMMC(3,1,servers,2)-waitMomentMMC(3,1,servers,1)**2)))
+            diffWaitMoments.append(abs(mdl.waitmoment(k,type=waitType,method=method)-waitMomentMMC(3,1,servers,k)))
+        diffWaitMoments.append(abs(mdl.meanwaitingtime(type=waitType,method=method)-meanWaitingTimeMMC(3,1,servers)))
+        diffWaitMoments.append(abs(mdl.varwaitingtime(type=waitType,method=method)-(waitMomentMMC(3,1,servers,2)-waitMomentMMC(3,1,servers,1)**2)))
         for s in (-1,1,1.5):
-            diffWaitMoments.append(abs(mdl.waitMGF(s,type=waitType,method=method)-waitMGFMMC(3,1,servers,s)))
+            diffWaitMoments.append(abs(mdl.waitmgf(s,type=waitType,method=method)-waitMGFMMC(3,1,servers,s)))
 print(np.max(diffWaitMoments))
 
 #E[exp(sW)] close to the decay rate, at s=1.98, where the series of ramaswami needs
@@ -169,11 +169,11 @@ print(np.max(diffWaitMoments))
 diffMGFDecay = []
 for method in ("asmussen","ramaswami"):
     for waitType in ("actual","virtual"):
-        diffMGFDecay.append(abs(mdl.waitMGF(1.98,type=waitType,method=method)/waitMGFMMC(3,1,servers,1.98)-1))
+        diffMGFDecay.append(abs(mdl.waitmgf(1.98,type=waitType,method=method)/waitMGFMMC(3,1,servers,1.98)-1))
 print(np.max(diffMGFDecay))
 
 #Parameters of the waiting time distribution, P(W>0) and E[W] difference, largest
-initDist, phGen = mdl.waitDistParameters()
+initDist, phGen = mdl.waitdistparameters()
 diffParameters = np.max([abs(np.sum(initDist)-waitDistMMC(3,1,servers,0)),
                          abs(-np.sum(np.matmul(initDist,np.linalg.inv(phGen)))-meanWaitingTimeMMC(3,1,servers))])
 print(diffParameters)
@@ -184,12 +184,12 @@ print(diffParameters)
 diffProbK = []
 for k in range(2*servers+5):
     for kType in ("actual","virtual"):
-        diffProbK.append(abs(mdl.probK(k,type=kType)-probNOccupied(3,1,servers,k)))
+        diffProbK.append(abs(mdl.probk(k,type=kType)-probNOccupied(3,1,servers,k)))
 print(np.max(diffProbK))
 
 #The same queue with an extra arrival phase that is never visited (initial
 #probability zero and no transitions into it). P(K=k), P(W>0) and P(W>t) for each
-#method of waitDist, largest difference
+#method of waitdist, largest difference
 arrivalInitUnvisited = np.array([[0,(1/6),(1/3),(1/2)]])
 arrivalGeneratorUnvisited = np.array([[-3,0,0,0],
                                       [0,-13,4,6],
@@ -198,10 +198,10 @@ arrivalGeneratorUnvisited = np.array([[-3,0,0,0],
 mdlUnvisited = phph.model(arrivalInitUnvisited,arrivalGeneratorUnvisited,
                           serviceInitDistribution,serviceGenerator,
                           servers)
-diffUnvisited = [abs(mdlUnvisited.probK(k)-probNOccupied(3,1,servers,k)) for k in range(2*servers+5)]
-diffUnvisited.append(abs(mdlUnvisited.probWait()-waitDistMMC(3,1,servers,0)))
+diffUnvisited = [abs(mdlUnvisited.probk(k)-probNOccupied(3,1,servers,k)) for k in range(2*servers+5)]
+diffUnvisited.append(abs(mdlUnvisited.probwait()-waitDistMMC(3,1,servers,0)))
 for method in ("asmussen","ramaswami","brute"):
-    diffUnvisited.append(abs(mdlUnvisited.waitDist(1,method=method)-waitDistMMC(3,1,servers,1)))
+    diffUnvisited.append(abs(mdlUnvisited.waitdist(1,method=method)-waitDistMMC(3,1,servers,1)))
 print(np.max(diffUnvisited))
 
 #E[W], E[C], P(C=0) and P(W>t), largest difference for each combination of the methods
@@ -211,11 +211,11 @@ for neutsMethod in ("logred","stewart"):
     for boundaryMethod in ("rk","gauss","power"):
         mdlSolver = phph.model(arrivalInitDistribution,arrivalGenerator,
                                serviceInitDistribution,serviceGenerator,
-                               servers,neutsMethod=neutsMethod,boundaryMethod=boundaryMethod)
-        diffSolvers.append(abs(mdlSolver.meanWaitingTime()-meanWaitingTimeMMC(3,1,servers)))
-        diffSolvers.append(abs(mdlSolver.meanOccupancy()-meanOccupancyMMC(3,1,servers)))
-        diffSolvers.append(abs(mdlSolver.probEmpty()-probEmptyMMC(3,1,servers)))
-        diffSolvers.append(abs(mdlSolver.waitDist(1)-waitDistMMC(3,1,servers,1)))
+                               servers,neutsmethod=neutsMethod,boundarymethod=boundaryMethod)
+        diffSolvers.append(abs(mdlSolver.meanwaitingtime()-meanWaitingTimeMMC(3,1,servers)))
+        diffSolvers.append(abs(mdlSolver.meanoccupancy()-meanOccupancyMMC(3,1,servers)))
+        diffSolvers.append(abs(mdlSolver.probempty()-probEmptyMMC(3,1,servers)))
+        diffSolvers.append(abs(mdlSolver.waitdist(1)-waitDistMMC(3,1,servers,1)))
 print(np.max(diffSolvers))
 
 if np.round(diffExpected,9)!=0.0 or np.round(diffOccupancy,9)!=0.0 or np.round(diffProbEmpty,9)!=0.0 or np.round(diffWait,9)!=0.0 or np.round(np.max(diffMeanTypes),9)!=0.0 or np.round(np.max(diffWaitMethods),9)!=0.0 or np.round(np.max(diffWaitMoments),9)!=0.0 or np.round(np.max(diffMGFDecay),9)!=0.0 or np.round(diffParameters,9)!=0.0 or np.round(np.max(diffProbK),9)!=0.0 or np.round(np.max(diffUnvisited),9)!=0.0 or np.round(np.max(diffSolvers),9)!=0.0:

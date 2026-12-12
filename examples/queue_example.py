@@ -22,26 +22,26 @@ servers = 5
 #ARRIVAL PARAMETERS
 
 #Initial distribution
-arrivalInitDistribution = np.array([1,0])
+arrivalinitdist = np.array([1,0])
 
 #Phase-type generator
-arrivalGenerator = np.array([[-12,12],
-                             [0,-12]])
+arrivalphgen = np.array([[-12,12],
+                         [0,-12]])
 
 #SERVICE PARAMETERS
 
 #Initial distribution
-serviceInitDistribution = np.array([(1/3),(1/2),(1/6)])
+serviceinitdist = np.array([(1/3),(1/2),(1/6)])
 
 #Phase-type generator
-serviceGenerator = np.array([[-2,0,0],
-                             [0,-1,0],
-                             [0,0,-6]])
+servicephgen = np.array([[-2,0,0],
+                         [0,-1,0],
+                         [0,0,-6]])
 
 #CREATE THE MODEL
 
-mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
-                 serviceInitDistribution,serviceGenerator,
+mdl = phph.model(arrivalinitdist,arrivalphgen,
+                 serviceinitdist,servicephgen,
                  servers)
 
 #--------------------------------
@@ -49,17 +49,17 @@ mdl = phph.model(arrivalInitDistribution,arrivalGenerator,
 #--------------------------------
 
 #Expected waiting time, E[W] 
-print(mdl.meanWaitingTime())
+print(mdl.meanwaitingtime())
 #0.455024
 
 #Expected number of customers in system, E[C]
-print(mdl.meanOccupancy())
+print(mdl.meanoccupancy())
 #6.656040
 
 #Probability of waiting, P(W>0)
-print(mdl.probWait())
+print(mdl.probwait())
 #0.562802
 
 #Probability of waiting longer than t=1 time units, P(W>t)
-print(mdl.waitDist(1))
+print(mdl.waitdist(1))
 #0.162965

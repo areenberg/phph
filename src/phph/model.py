@@ -7,10 +7,10 @@ from scipy.linalg import lu_factor, lu_solve
 from scipy.sparse.linalg import splu
 from scipy.stats import poisson
 from phph import _sparse
-from phph.Queue import Queue
-from phph.LocalStateSpace import LocalStateSpace
-from phph.SubMatrices import SubMatrices
-from phph.BlockUniformization import BlockUniformization
+from phph.queue import _queue
+from phph.localstatespace import _localstatespace
+from phph.submatrices import _submatrices
+from phph.blockuniformization import _blockuniformization
 
 
 class model:
@@ -22,37 +22,37 @@ class model:
 
     # the levels from the number of servers and up are derived one at a time,
     # x_{k+1} = x_k R, and every this many levels one is stored to start from
-    LEVEL_CHECKPOINT = 64
+    __levelcheckpoint = 64
 
     def __init__(
         self,
-        arrivalInitDistribution: np.array,
-        arrivalGenerator: np.array,
-        serviceInitDistribution: np.array,
-        serviceGenerator: np.array,
+        arrivalinitdist: np.array,
+        arrivalphgen: np.array,
+        serviceinitdist: np.array,
+        servicephgen: np.array,
         servers: int,
         eps: float = 1e-9,
-        neutsMethod: str = "logred",
-        boundaryMethod: str = "rk",
+        neutsmethod: str = "logred",
+        boundarymethod: str = "rk",
     ) -> None:
         """
         Initializes the model and solves the QBD process.
 
         Args:
-            arrivalInitDistribution (np.array): Initial distribution of the
+            arrivalinitdist (np.array): Initial distribution of the
                 inter-arrival time distribution. A list or NumPy array/matrix.
-            arrivalGenerator (np.array): Phase-type generator of the inter-arrival
+            arrivalphgen (np.array): Phase-type generator of the inter-arrival
                 time distribution (matrix). A list of lists or NumPy array/matrix.
-            serviceInitDistribution (np.array): Initial distribution of the service
+            serviceinitdist (np.array): Initial distribution of the service
                 time distribution. A list or NumPy array/matrix.
-            serviceGenerator (np.array): Phase-type generator of the service time
+            servicephgen (np.array): Phase-type generator of the service time
                 distribution (matrix). A list of lists or NumPy array/matrix.
             servers (int): The number of servers.
             eps (float, default=1e-9): The tolerance of the numerical algorithms.
-            neutsMethod (str, default="logred"): The algorithm deriving Neuts'
+            neutsmethod (str, default="logred"): The algorithm deriving Neuts'
                 matrix R, "logred" (logarithmic reduction) or "stewart" (successive
                 substitution).
-            boundaryMethod (str, default="rk"): The algorithm deriving the boundary
+            boundarymethod (str, default="rk"): The algorithm deriving the boundary
                 probabilities, "rk" (the level-dependent matrices R_k), "gauss"
                 (Gaussian elimination of the generator of the boundary levels) or
                 "power" (the power method on the generator of the boundary levels).
@@ -64,14 +64,14 @@ class model:
             RuntimeError: If Neuts' matrix or the power method does not converge.
         """
 
-        if neutsMethod not in ("logred", "stewart"):
+        if neutsmethod not in ("logred", "stewart"):
             raise ValueError(
-                f"neutsMethod must be 'logred' or 'stewart', not {neutsMethod!r}."
+                f"neutsmethod must be 'logred' or 'stewart', not {neutsmethod!r}."
             )
-        if boundaryMethod not in ("rk", "gauss", "power"):
+        if boundarymethod not in ("rk", "gauss", "power"):
             raise ValueError(
-                "boundaryMethod must be 'rk', 'gauss' or 'power', not "
-                f"{boundaryMethod!r}."
+                "boundarymethod must be 'rk', 'gauss' or 'power', not "
+                f"{boundarymethod!r}."
             )
         if isinstance(eps, bool) or not isinstance(eps, numbers.Real):
             raise TypeError(f"eps must be a number, not {eps.__class__.__name__}.")
@@ -79,90 +79,26 @@ class model:
             raise ValueError(f"eps must be a positive, finite number, not {eps!r}.")
 
         self.eps = float(eps)
-        self.neutsMethod = neutsMethod
-        self.boundaryMethod = boundaryMethod
-        arrivalInitDistribution = self.__fixVector(
-            arrivalInitDistribution, "arrivalInitDistribution"
-        )
-        serviceInitDistribution = self.__fixVector(
-            serviceInitDistribution, "serviceInitDistribution"
-        )
-        arrivalGenerator = self.__fixMatrix(arrivalGenerator, "arrivalGenerator")
-        serviceGenerator = self.__fixMatrix(serviceGenerator, "serviceGenerator")
-        servers = self.__fixScalar(servers, "servers", 1)
-        self.__checkPhaseType(arrivalInitDistribution, arrivalGenerator, "arrival")
-        self.__checkPhaseType(serviceInitDistribution, serviceGenerator, "service")
+        self.neutsmethod = neutsmethod
+        self.boundarymethod = boundarymethod
+        arrivalinitdist = self.__fixvector(arrivalinitdist, "arrivalinitdist")
+        serviceinitdist = self.__fixvector(serviceinitdist, "serviceinitdist")
+        arrivalphgen = self.__fixmatrix(arrivalphgen, "arrivalphgen")
+        servicephgen = self.__fixmatrix(servicephgen, "servicephgen")
+        servers = self.__fixscalar(servers, "servers", 1)
+        self.__checkphasetype(arrivalinitdist, arrivalphgen, "arrival")
+        self.__checkphasetype(serviceinitdist, servicephgen, "service")
 
-        self.queue = Queue(
-            arrivalInitDistribution,
-            arrivalGenerator,
-            serviceInitDistribution,
-            serviceGenerator,
+        self.__queue = _queue(
+            arrivalinitdist,
+            arrivalphgen,
+            serviceinitdist,
+            servicephgen,
             servers,
         )
-        self.initialize()
+        self.__initialize()
 
-    def initialize(self) -> None:
-        """
-        Generates the sub-matrices, solves the boundary probabilities and precomputes
-        the arrival-phase probabilities.
-
-        Returns:
-            None
-
-        Raises:
-            RuntimeError: If Neuts' matrix or the power method does not converge.
-        """
-
-        c = self.queue.servers
-        # create matrices
-        self.ls = LocalStateSpace(self.queue)
-        self.ls.generateStateSpace(c)
-        # the local state spaces, derived when first needed and then reused (the
-        # levels from c and up share the state space of level c)
-        self.__stateSpaces = {c: self.ls.stateSpace}
-        # where each level of the boundary starts in boundaryProb (level k holds
-        # the elements from levelStart[k] to levelStart[k+1])
-        sizes = [
-            self.queue.nPhasesArrival() * self.ls.serviceSpaceSize(k)
-            for k in range(c + 1)
-        ]
-        self.__levelStart = np.concatenate(([0], np.cumsum(sizes))).astype(int)
-        self.subMats = SubMatrices(self.queue)
-        self.subMats.createForwardMatrix(self.ls)
-        self.subMats.createBackwardMatrix()
-        self.subMats.createLocalMatrix()
-        # derive Neuts' matrix of the homogeneous part
-        self.subMats.createNeutsMatrix(self.eps, method=self.neutsMethod)
-        # Neuts' matrix R = A0 (-U)^-1 is zero in the rows where the forward
-        # matrix A0 is (the arrival phases that cannot end in an arrival), so
-        # products with R only use its other rows
-        rows = _sparse.nonzeroRows(self.subMats.forwardMat)
-        if rows.size == self.subMats.neutsMat.shape[0]:
-            self.__neutsRows = None
-            self.__neutsTop = self.subMats.neutsMat
-        else:
-            self.__neutsRows = rows
-            self.__neutsTop = np.ascontiguousarray(self.subMats.neutsMat[rows, :])
-        # solve the boundary probabilities
-        if self.boundaryMethod == "rk":
-            x = self.__solveBoundaryRk()
-        else:
-            x = self.__solveBoundary(method=self.boundaryMethod)
-        self.__normalizeBoundary(x)
-        # the levels from c and up, derived when first needed: every
-        # LEVEL_CHECKPOINT'th level, starting at level c, and the last one derived
-        xc = self.boundaryProb[0, self.__levelStart[c] :].copy()
-        self.__levelCheckpoints = [xc]
-        self.__lastLevel = (0, xc)
-        # precalculations
-        self.__storeArrivalRate()
-        # waiting time distributions, derived when first needed
-        self.waitPH = None
-        self.uniformizationTerms = {}
-        self.decayRate = None
-
-    def meanQueueLength(self, type: str = "actual") -> float:
+    def meanqueuelength(self, type: str = "actual") -> float:
         """
         Returns the mean number of customers waiting in the queue.
 
@@ -177,15 +113,15 @@ class model:
         Raises:
             ValueError: If type is unknown.
         """
-        self.__checkType(type)
+        self.__checktype(type)
         # sum_k (k-c) x_k over the levels k > c, i.e. x_{c+1} (I-R)^-2
-        levelSum = self.__queueLengthSum
+        levelSum = self.__queuelengthsum
         if type == "actual":  # observed by the customers
-            return float(np.sum(self.__exitRateWeighted(levelSum)) / self.arrivalRate)
+            return float(np.sum(self.__exitrateweighted(levelSum)) / self.__arrivalrate)
         else:  # observed by Poisson arrivals
             return np.sum(levelSum)
 
-    def meanWaitingTime(self, type: str = "actual", method: str = "little") -> float:
+    def meanwaitingtime(self, type: str = "actual", method: str = "little") -> float:
         """
         Returns the mean waiting time.
 
@@ -198,7 +134,7 @@ class model:
                 type="virtual" "little" uses the phase-type distribution of the
                 waiting time, as "asmussen" does. "asmussen" (the phase-type
                 distribution of the waiting time) and "ramaswami" (the
-                uniformization series) are as in waitMoment.
+                uniformization series) are as in waitmoment.
 
         Returns:
             float: The mean waiting time.
@@ -207,12 +143,12 @@ class model:
             ValueError: If type or method is unknown.
             RuntimeError: If the "ramaswami" method does not reach the tolerance.
         """
-        self.__checkType(type)
+        self.__checktype(type)
         if method == "little":
             if type == "actual":  # Little's law
                 return (
-                    self.meanQueueLength(type="virtual")
-                    * self.queue.meanInterArrivalTime()
+                    self.meanqueuelength(type="virtual")
+                    * self.__queue.meaninterarrivaltime()
                 )
             method = "asmussen"
         elif method not in ("asmussen", "ramaswami"):
@@ -220,9 +156,9 @@ class model:
                 "method must be 'little', 'asmussen' or 'ramaswami', not "
                 f"{method!r}."
             )
-        return self.waitMoment(1, type=type, method=method)
+        return self.waitmoment(1, type=type, method=method)
 
-    def varWaitingTime(self, type: str = "actual", method: str = "asmussen") -> float:
+    def varwaitingtime(self, type: str = "actual", method: str = "asmussen") -> float:
         """
         Returns the variance of the waiting time.
 
@@ -231,7 +167,7 @@ class model:
                 customers, or "virtual" for that of Poisson arrivals.
             method (str, default="asmussen"): The algorithm, "asmussen" (the
                 phase-type distribution of the waiting time) or "ramaswami" (the
-                uniformization series). See waitMoment.
+                uniformization series). See waitmoment.
 
         Returns:
             float: The variance of the waiting time.
@@ -240,10 +176,10 @@ class model:
             ValueError: If type or method is unknown.
             RuntimeError: If the "ramaswami" method does not reach the tolerance.
         """
-        mean = self.waitMoment(1, type=type, method=method)
-        return self.waitMoment(2, type=type, method=method) - mean**2
+        mean = self.waitmoment(1, type=type, method=method)
+        return self.waitmoment(2, type=type, method=method) - mean**2
 
-    def waitMoment(
+    def waitmoment(
         self, k: int, type: str = "actual", method: str = "asmussen"
     ) -> float:
         """
@@ -256,8 +192,8 @@ class model:
                 customers, or "virtual" for that of Poisson arrivals.
             method (str, default="asmussen"): The algorithm. "asmussen" uses the
                 phase-type distribution (a, G) of the waiting time (see
-                waitDistParameters): E[W^k] = k! a (-G)^-k e. "ramaswami" uses the
-                coefficients d_n of the uniformization series of waitDist:
+                waitdistparameters): E[W^k] = k! a (-G)^-k e. "ramaswami" uses the
+                coefficients d_n of the uniformization series of waitdist:
                 E[W^k] = k theta^-k sum_n d_n (n+k-1)! / n!, with the series
                 extended until the part left out is below a tenth of eps relative
                 to the sum.
@@ -276,21 +212,21 @@ class model:
             multi-server queue with phase type service. Stochastic Models, 1(3),
             393-417.
         """
-        k = self.__fixScalar(k, "k", 1)
-        self.__checkType(type)
-        self.__checkWaitMethod(method)
+        k = self.__fixscalar(k, "k", 1)
+        self.__checktype(type)
+        self.__checkwaitmethod(method)
         if method == "asmussen":
-            initDist, phGen = self.waitDistParameters(type=type)
+            initDist, phGen = self.waitdistparameters(type=type)
             # k! (-G)^-k e, one factor at a time
             moment = np.ones(phGen.shape[0])
             for i in range(1, k + 1):
                 moment = i * np.linalg.solve(-phGen, moment)
             return float(np.matmul(initDist, moment).item())
         else:
-            theta = self.__ramaswamiSeries(type)["theta"]
-            return float(k * self.__ramaswamiSum(type, k, 1.0) / theta**k)
+            theta = self.__ramaswamiseries(type)["theta"]
+            return float(k * self.__ramaswamisum(type, k, 1.0) / theta**k)
 
-    def waitMGF(
+    def waitmgf(
         self, s: float, type: str = "actual", method: str = "asmussen"
     ) -> float:
         """
@@ -307,7 +243,7 @@ class model:
             method (str, default="asmussen"): The algorithm. "asmussen" uses the
                 phase-type distribution (a, G) of the waiting time:
                 E[exp(sW)] = 1 - a e + a (-sI - G)^-1 (-G e). "ramaswami" uses the
-                coefficients d_n of the uniformization series of waitDist:
+                coefficients d_n of the uniformization series of waitdist:
                 E[exp(sW)] = 1 + s / (theta - s) sum_n d_n (theta / (theta - s))^n,
                 with the series extended until the part left out is below a tenth
                 of eps relative to the sum. The series converges slowly for s
@@ -327,21 +263,21 @@ class model:
             multi-server queue with phase type service. Stochastic Models, 1(3),
             393-417.
         """
-        self.__checkType(type)
-        self.__checkWaitMethod(method)
+        self.__checktype(type)
+        self.__checkwaitmethod(method)
         if isinstance(s, bool) or not isinstance(s, numbers.Real):
             raise TypeError(f"s must be a number, not {s.__class__.__name__}.")
         if not -math.inf < s < math.inf:
             raise ValueError(f"s must be a finite number, not {s!r}.")
         s = float(s)
-        decayRate = self.__waitDecayRate()
+        decayRate = self.__waitdecayrate()
         if not s < decayRate:
             raise ValueError(
                 "s must be below the decay rate of the waiting time, "
                 f"{decayRate!r}, not {s!r}."
             )
         if method == "asmussen":
-            initDist, phGen = self.waitDistParameters(type=type)
+            initDist, phGen = self.waitdistparameters(type=type)
             nPhases = phGen.shape[0]
             exitRates = -np.matmul(phGen, np.ones(nPhases))
             transform = np.matmul(
@@ -350,11 +286,11 @@ class model:
             )
             return float(1 - np.sum(initDist) + transform.item())
         else:
-            theta = self.__ramaswamiSeries(type)["theta"]
+            theta = self.__ramaswamiseries(type)["theta"]
             ratio = theta / (theta - s)
-            return float(1 + s / (theta - s) * self.__ramaswamiSum(type, 1, ratio))
+            return float(1 + s / (theta - s) * self.__ramaswamisum(type, 1, ratio))
 
-    def meanOccupancy(self, type: str = "actual") -> float:
+    def meanoccupancy(self, type: str = "actual") -> float:
         """
         Returns the mean number of customers in the system.
 
@@ -369,21 +305,22 @@ class model:
         Raises:
             ValueError: If type is unknown.
         """
-        self.__checkType(type)
+        self.__checktype(type)
         if type == "actual":  # observed by the customers
             # the customers in service, plus the mean queue length
-            c = self.queue.servers
+            c = self.__queue.servers
             inService = (
-                sum(k * self.probK(k) for k in range(1, c)) + c * self.probWait()
+                sum(k * self.probk(k) for k in range(1, c)) + c * self.probwait()
             )
-            return inService + self.meanQueueLength(type="actual")
+            return inService + self.meanqueuelength(type="actual")
         else:  # observed by Poisson arrivals, by Little's law for the servers
-            meanOcc = self.meanQueueLength(type="virtual") + (
-                self.queue.meanInterServiceTime() / self.queue.meanInterArrivalTime()
+            meanOcc = self.meanqueuelength(type="virtual") + (
+                self.__queue.meaninterservicetime()
+                / self.__queue.meaninterarrivaltime()
             )
             return meanOcc
 
-    def meanResponse(self, type: str = "actual") -> float:
+    def meanresponse(self, type: str = "actual") -> float:
         """
         Returns the mean response time, i.e. the mean time a customer spends in the
         system.
@@ -398,18 +335,19 @@ class model:
         Raises:
             ValueError: If type is unknown.
         """
-        self.__checkType(type)
+        self.__checktype(type)
         if type == "actual":  # Little's law
             resp = (
-                self.meanOccupancy(type="virtual") * self.queue.meanInterArrivalTime()
+                self.meanoccupancy(type="virtual") * self.__queue.meaninterarrivaltime()
             )
             return resp
         else:  # the waiting time plus a service time
             return (
-                self.meanWaitingTime(type="virtual") + self.queue.meanInterServiceTime()
+                self.meanwaitingtime(type="virtual")
+                + self.__queue.meaninterservicetime()
             )
 
-    def probWait(self, type: str = "actual") -> float:
+    def probwait(self, type: str = "actual") -> float:
         """
         Returns the probability of waiting.
 
@@ -424,18 +362,18 @@ class model:
         Raises:
             ValueError: If type is unknown.
         """
-        self.__checkType(type)
+        self.__checktype(type)
         if type == "actual":  # observed by the customers
             return float(
-                np.sum(self.__exitRateWeighted(self.__levelSumDist()))
-                / self.arrivalRate
+                np.sum(self.__exitrateweighted(self.__levelsumdist()))
+                / self.__arrivalrate
             )
         else:  # observed by Poisson arrivals
             return 1 - np.sum(
-                self.boundaryProb[0, 0 : self.__levelStart[self.queue.servers]]
+                self.__boundaryprob[0, 0 : self.__levelstart[self.__queue.servers]]
             )
 
-    def probEmpty(self, type: str = "actual") -> float:
+    def probempty(self, type: str = "actual") -> float:
         """
         Returns the probability that the system is empty.
 
@@ -450,13 +388,13 @@ class model:
         Raises:
             ValueError: If type is unknown.
         """
-        self.__checkType(type)
+        self.__checktype(type)
         if type == "actual":  # observed by the customers
-            return float(np.sum(self.__arrivalEpochDist(0)))
+            return float(np.sum(self.__arrivalepochdist(0)))
         else:  # observed by Poisson arrivals
-            return np.sum(self.boundaryProb[0, 0 : self.__levelStart[1]])
+            return np.sum(self.__boundaryprob[0, 0 : self.__levelstart[1]])
 
-    def waitDist(
+    def waitdist(
         self, t: float, type: str = "actual", method: str = "asmussen"
     ) -> float:
         """
@@ -469,7 +407,7 @@ class model:
             method (str, default="asmussen"): The algorithm. "asmussen" evaluates the
                 phase-type distribution of the waiting time, which is derived the
                 first time it is needed and then reused. The parameters can be
-                returned with waitDistParameters.
+                returned with waitdistparameters.
                 "ramaswami" evaluates the waiting time by uniformization, with the
                 coefficients of the series derived the first time they are needed
                 and then reused. "brute" builds the QBD observed by the waiting
@@ -491,26 +429,26 @@ class model:
             raise ValueError(
                 f"method must be 'asmussen', 'ramaswami' or 'brute', not {method!r}."
             )
-        self.__checkType(type)
+        self.__checktype(type)
         if isinstance(t, bool) or not isinstance(t, numbers.Real):
             raise TypeError(f"t must be a number, not {t.__class__.__name__}.")
         if not 0 <= t < math.inf:
             raise ValueError(f"t must be a non-negative, finite number, not {t!r}.")
         t = float(t)
         if method == "asmussen":
-            return 1 - self.__waitDistPH(type).getcumprob(t)
+            return 1 - self.__waitdistph(type).getcumprob(t)
         elif method == "ramaswami":
-            return self.__ramaswamiWaitDist(t, type)
+            return self.__ramaswamiwaitdist(t, type)
         elif type == "actual":
-            return self.__actualWaitDist(t)
+            return self.__actualwaitdist(t)
         else:
-            return self.__virtualWaitDist(t)
+            return self.__virtualwaitdist(t)
 
-    def waitDistParameters(self, type: str = "actual") -> tuple:
+    def waitdistparameters(self, type: str = "actual") -> tuple:
         """
         Returns the parameters of the phase-type distribution of the waiting time,
         derived with Asmussen's method. The parameters are derived the first time
-        this method or waitDist with method="asmussen" is called, and reused
+        this method or waitdist with method="asmussen" is called, and reused
         afterwards.
 
         Args:
@@ -524,14 +462,14 @@ class model:
         Raises:
             ValueError: If type is unknown.
         """
-        self.__checkType(type)
-        waitPH = self.__waitDistPH(type)
+        self.__checktype(type)
+        waitPH = self.__waitdistph(type)
         return (
             np.array(waitPH.getinitdist(), dtype=float),
             np.array(waitPH.getphasegen(), dtype=float),
         )
 
-    def probK(self, k: int, type: str = "actual") -> float:
+    def probk(self, k: int, type: str = "actual") -> float:
         """
         Returns the probability of observing k customers in the system.
 
@@ -548,14 +486,123 @@ class model:
             TypeError: If k is not a number.
             ValueError: If k is not a non-negative integer, or type is unknown.
         """
-        self.__checkType(type)
-        k = self.__fixScalar(k, "k", 0)
+        self.__checktype(type)
+        k = self.__fixscalar(k, "k", 0)
         if type == "actual":  # observed by the customers
-            return float(np.sum(self.__arrivalEpochDist(k)))
+            return float(np.sum(self.__arrivalepochdist(k)))
         else:  # observed by Poisson arrivals
-            return np.sum(self.localStateDist(k))
+            return np.sum(self.localstatedist(k))
 
-    def __checkType(self, type: str) -> None:
+    def localstatedist(self, k: int) -> np.array:
+        """
+        Returns the local state distribution of level k, i.e. the probability of each
+        state in the level.
+
+        Args:
+            k (int): The level, i.e. the number of customers in the system.
+
+        Returns:
+            np.array: The local state distribution (row vector).
+
+        Raises:
+            TypeError: If k is not a number.
+            ValueError: If k is not a non-negative integer.
+        """
+
+        k = self.__fixscalar(k, "k", 0)
+        if k >= self.__queue.servers:
+            xk = self.__upperleveldist(k - self.__queue.servers).copy()
+        else:
+            xk = self.__boundaryprob[0, self.__levelstart[k] : self.__levelstart[k + 1]]
+        return xk
+
+    def localstate(self, k: int) -> list:
+        """
+        Returns the local state space of level k. Each state is a list [s, i], where
+        s holds the number of busy servers in each service phase and i is the
+        arrival phase.
+
+        Args:
+            k (int): The level, i.e. the number of customers in the system.
+
+        Returns:
+            list: The states of the level.
+
+        Raises:
+            TypeError: If k is not a number.
+            ValueError: If k is not a non-negative integer.
+        """
+
+        k = self.__fixscalar(k, "k", 0)
+        n = min(k, self.__queue.servers)
+        if n not in self.__statespaces:
+            ls = _localstatespace(self.__queue)
+            ls.generatestatespace(n)
+            self.__statespaces[n] = ls.statespace
+        # a copy, so the stored state space cannot be changed
+        return [[s.copy(), i] for s, i in self.__statespaces[n]]
+
+    def __initialize(self) -> None:
+        """
+        Generates the sub-matrices, solves the boundary probabilities and precomputes
+        the arrival-phase probabilities.
+
+        Returns:
+            None
+
+        Raises:
+            RuntimeError: If Neuts' matrix or the power method does not converge.
+        """
+
+        c = self.__queue.servers
+        # create matrices
+        self.__ls = _localstatespace(self.__queue)
+        self.__ls.generatestatespace(c)
+        # the local state spaces, derived when first needed and then reused (the
+        # levels from c and up share the state space of level c)
+        self.__statespaces = {c: self.__ls.statespace}
+        # where each level of the boundary starts in __boundaryprob (level k holds
+        # the elements from levelstart[k] to levelstart[k+1])
+        sizes = [
+            self.__queue.nphasesarrival() * self.__ls.servicespacesize(k)
+            for k in range(c + 1)
+        ]
+        self.__levelstart = np.concatenate(([0], np.cumsum(sizes))).astype(int)
+        self.__submats = _submatrices(self.__queue)
+        self.__submats.createforwardmatrix(self.__ls)
+        self.__submats.createbackwardmatrix()
+        self.__submats.createlocalmatrix()
+        # derive Neuts' matrix of the homogeneous part
+        self.__submats.createneutsmatrix(self.eps, method=self.neutsmethod)
+        # Neuts' matrix R = A0 (-U)^-1 is zero in the rows where the forward
+        # matrix A0 is (the arrival phases that cannot end in an arrival), so
+        # products with R only use its other rows
+        rows = _sparse.nonzerorows(self.__submats.forwardmat)
+        if rows.size == self.__submats.neutsmat.shape[0]:
+            self.__neutsrows = None
+            self.__neutstop = self.__submats.neutsmat
+        else:
+            self.__neutsrows = rows
+            self.__neutstop = np.ascontiguousarray(self.__submats.neutsmat[rows, :])
+        # solve the boundary probabilities
+        if self.boundarymethod == "rk":
+            x = self.__solveboundaryrk()
+        else:
+            x = self.__solveboundary(method=self.boundarymethod)
+        self.__normalizeboundary(x)
+        # the levels from c and up, derived when first needed: every
+        # __levelcheckpoint'th level, starting at level c, and the last one derived
+        xc = self.__boundaryprob[0, self.__levelstart[c] :].copy()
+        self.__levelcheckpoints = [xc]
+        self.__lastlevel = (0, xc)
+        # precalculations
+        self.__storearrivalrate()
+        # waiting time distributions, derived when first needed
+        self.__waitph = None
+        self.__uniformizationterms = {}
+        self.__decayrate = None
+
+    def __checktype(self, type: str) -> None:
         """
         Checks that the type of a metric is "actual" or "virtual".
 
@@ -571,7 +618,7 @@ class model:
         if type not in ("actual", "virtual"):
             raise ValueError(f"type must be 'actual' or 'virtual', not {type!r}.")
 
-    def __checkWaitMethod(self, method: str) -> None:
+    def __checkwaitmethod(self, method: str) -> None:
         """
         Checks that the method of a moment of the waiting time is "asmussen" or
         "ramaswami".
@@ -590,7 +637,7 @@ class model:
                 f"method must be 'asmussen' or 'ramaswami', not {method!r}."
             )
 
-    def __arrivalEpochDist(self, k: int) -> np.array:
+    def __arrivalepochdist(self, k: int) -> np.array:
         """
         Returns the distribution of the service state of level k at arrival epochs,
         i.e. the probability that an arriving customer finds k customers in the
@@ -605,9 +652,9 @@ class model:
         Returns:
             np.array: The probability of each service state (1-D array).
         """
-        return self.__exitRateWeighted(self.localStateDist(k)) / self.arrivalRate
+        return self.__exitrateweighted(self.localstatedist(k)) / self.__arrivalrate
 
-    def __exitRateWeighted(self, x: np.array) -> np.array:
+    def __exitrateweighted(self, x: np.array) -> np.array:
         """
         Returns x (t (x) I) for a vector x over the states of a level, i.e. the
         probability of each arrival phase and service state weighted by the exit
@@ -620,12 +667,12 @@ class model:
         Returns:
             np.array: The weighted sum for each service state (1-D array).
         """
-        exitRates = np.asarray(self.queue.arrivalExitRates, dtype=float).ravel()
+        exitRates = np.asarray(self.__queue.arrivalexitrates, dtype=float).ravel()
         return np.matmul(
             exitRates, np.reshape(np.asarray(x, dtype=float), (exitRates.size, -1))
         )
 
-    def __nServiceStates(self, k: int) -> int:
+    def __nservicestates(self, k: int) -> int:
         """
         Returns the number of service states in level k.
 
@@ -635,51 +682,26 @@ class model:
         Returns:
             int: The number of service states.
         """
-        s = self.localState(k)
+        s = self.localstate(k)
         ids = [m for m, sublist in enumerate(s) if sublist[1] == 0]
         return len(ids)
 
-    def __storeArrivalRate(self) -> None:
+    def __storearrivalrate(self) -> None:
         """
         Computes the arrival rate from the solution of the QBD process,
-        lambda = sum_k x_k (t (x) e), and stores it in the attribute arrivalRate.
+        lambda = sum_k x_k (t (x) e), and stores it in the attribute __arrivalrate.
         It equals one over the mean inter-arrival time up to the accuracy of the
         solution, and makes the arrival-epoch distribution sum to one.
 
         Returns:
             None
         """
-        rate = np.sum(self.__exitRateWeighted(self.__levelSumDist()))
-        for k in range(self.queue.servers):
-            rate += np.sum(self.__exitRateWeighted(self.localStateDist(k)))
-        self.arrivalRate = float(rate)
+        rate = np.sum(self.__exitrateweighted(self.__levelsumdist()))
+        for k in range(self.__queue.servers):
+            rate += np.sum(self.__exitrateweighted(self.localstatedist(k)))
+        self.__arrivalrate = float(rate)
 
-    def localStateDist(self, k: int) -> np.array:
-        """
-        Returns the local state distribution of level k, i.e. the probability of each
-        state in the level.
-
-        Args:
-            k (int): The level, i.e. the number of customers in the system.
-
-        Returns:
-            np.array: The local state distribution (row vector).
-
-        Raises:
-            TypeError: If k is not a number.
-            ValueError: If k is not a non-negative integer.
-        """
-
-        k = self.__fixScalar(k, "k", 0)
-        if k >= self.queue.servers:
-            xk = self.__upperLevelDist(k - self.queue.servers).copy()
-        else:
-            xk = self.boundaryProb[
-                0, self.__levelStart[k] : self.__levelStart[k + 1]
-            ]
-        return xk
-
-    def __nextLevel(self, x: np.array) -> np.array:
+    def __nextlevel(self, x: np.array) -> np.array:
         """
         Returns x R for a vector x over the states of a level, where R is Neuts'
         matrix, using only the rows of R that are not zero.
@@ -690,16 +712,16 @@ class model:
         Returns:
             np.array: The product x R (1-D array).
         """
-        if self.__neutsRows is None:
-            return np.matmul(x, self.__neutsTop)
-        return np.matmul(x[self.__neutsRows], self.__neutsTop)
+        if self.__neutsrows is None:
+            return np.matmul(x, self.__neutstop)
+        return np.matmul(x[self.__neutsrows], self.__neutstop)
 
-    def __upperLevelDist(self, n: int) -> np.array:
+    def __upperleveldist(self, n: int) -> np.array:
         """
         Returns the local state distribution of level c+n, where c is the number of
         servers, x_{c+n} = x_c R^n. The levels are derived one at a time,
         x_{k+1} = x_k R, from the nearest level below that has been stored: every
-        LEVEL_CHECKPOINT'th level and the last level derived. Every level is
+        __levelcheckpoint'th level and the last level derived. Every level is
         therefore the same product, whatever order the levels are asked for in.
 
         Args:
@@ -709,53 +731,27 @@ class model:
             np.array: The local state distribution (1-D array). Must not be
                 modified.
         """
-        step = self.LEVEL_CHECKPOINT
-        checkpoints = self.__levelCheckpoints
+        step = self.__levelcheckpoint
+        checkpoints = self.__levelcheckpoints
         j = n // step
         while len(checkpoints) <= j:
             x = checkpoints[-1]
             for _ in range(step):
-                x = self.__nextLevel(x)
+                x = self.__nextlevel(x)
             checkpoints.append(x)
         start, x = j * step, checkpoints[j]
-        last, xLast = self.__lastLevel
+        last, xLast = self.__lastlevel
         if start <= last <= n:
             start, x = last, xLast
         for _ in range(n - start):
-            x = self.__nextLevel(x)
-        self.__lastLevel = (n, x)
+            x = self.__nextlevel(x)
+        self.__lastlevel = (n, x)
         return x
 
-    def localState(self, k: int) -> list:
-        """
-        Returns the local state space of level k. Each state is a list [s, i], where
-        s holds the number of busy servers in each service phase and i is the
-        arrival phase.
-
-        Args:
-            k (int): The level, i.e. the number of customers in the system.
-
-        Returns:
-            list: The states of the level.
-
-        Raises:
-            TypeError: If k is not a number.
-            ValueError: If k is not a non-negative integer.
-        """
-
-        k = self.__fixScalar(k, "k", 0)
-        n = min(k, self.queue.servers)
-        if n not in self.__stateSpaces:
-            ls = LocalStateSpace(self.queue)
-            ls.generateStateSpace(n)
-            self.__stateSpaces[n] = ls.stateSpace
-        # a copy, so the stored state space cannot be changed
-        return [[s.copy(), i] for s, i in self.__stateSpaces[n]]
-
-    def __solveBoundaryRk(self) -> np.array:
+    def __solveboundaryrk(self) -> np.array:
         """
         Solves the boundary probabilities with the level-dependent matrices R_k, up
-        to a constant (see __normalizeBoundary). The levels from zero
+        to a constant (see __normalizeboundary). The levels from zero
         to the number of servers, c, are solved by the backward recursion
 
             R_k = -F_k (L_{k+1} + R_{k+1} B_{k+2})^-1,   k = c-1, ..., 0,
@@ -777,28 +773,28 @@ class model:
             1(1), 1561-1569.
         """
 
-        c = self.queue.servers
+        c = self.__queue.servers
 
         # forward, backward and local matrices of the inhomogeneous part
         forwardMats = []
         backwardMats = [None]
-        localMats = [_sparse.csr(self.queue.arrivalGenerator)]
+        localMats = [_sparse.csr(self.__queue.arrivalphgen)]
         for k in range(c):
-            forwardMats.append(self.subMats.createForwardInhomMatrix(k))
-            backwardMats.append(self.subMats.createBackwardInhomMatrix(k + 1))
+            forwardMats.append(self.__submats.createforwardinhommatrix(k))
+            backwardMats.append(self.__submats.createbackwardinhommatrix(k + 1))
         for k in range(1, c):
             localMats.append(
-                self.subMats.createLocalInhomMatrix(
+                self.__submats.createlocalinhommatrix(
                     k, forwardMats[k], backwardMats[k]
                 )
             )
 
         # backward recursion for R_k, starting from the corner matrix at level c
-        uMat = self.subMats.createCornerMatrix()
+        uMat = self.__submats.createcornermatrix()
         rMats = [None] * c
         for k in reversed(range(c)):
             # R_k = -F_k U_{k+1}^-1, in the rows where F_k is not zero
-            rows, rMat = _sparse.rightSolveRows(forwardMats[k], uMat)
+            rows, rMat = _sparse.rightsolverows(forwardMats[k], uMat)
             rMat = -rMat
             rMats[k] = (rows, rMat)
             # U_k = L_k + R_k B_{k+1}
@@ -819,11 +815,11 @@ class model:
 
         return np.concatenate(x)
 
-    def __normalizeBoundary(self, x: np.array) -> None:
+    def __normalizeboundary(self, x: np.array) -> None:
         """
         Normalizes the boundary probabilities, folding in the levels above the
         number of servers, c, through (I-R)^-1, and stores them in the attribute
-        boundaryProb. Also stores the sums used by the performance metrics: the
+        __boundaryprob. Also stores the sums used by the performance metrics: the
         sum of the levels from c and up, x_c (I-R)^-1, and the sum of the levels
         above c weighted by the queue length, x_{c+1} (I-R)^-2.
 
@@ -833,22 +829,22 @@ class model:
         Returns:
             None
         """
-        start = self.__levelStart[self.queue.servers]
-        l = self.subMats.neutsMat.shape[0]
+        start = self.__levelstart[self.__queue.servers]
+        l = self.__submats.neutsmat.shape[0]
         # factorize I-R once; lu_solve with trans=1 gives y (I-R)^-1
-        luIR = lu_factor(np.subtract(np.identity(l), self.subMats.neutsMat))
+        luIR = lu_factor(np.subtract(np.identity(l), self.__submats.neutsmat))
         scaler = np.sum(x[:start]) + np.sum(lu_solve(luIR, x[start:], trans=1))
-        self.boundaryProb = (x / scaler)[np.newaxis, :]
-        xc = self.boundaryProb[0, start:]
-        self.__levelSum = lu_solve(luIR, xc, trans=1)
-        self.__queueLengthSum = lu_solve(
-            luIR, lu_solve(luIR, self.__nextLevel(xc), trans=1), trans=1
+        self.__boundaryprob = (x / scaler)[np.newaxis, :]
+        xc = self.__boundaryprob[0, start:]
+        self.__levelsum = lu_solve(luIR, xc, trans=1)
+        self.__queuelengthsum = lu_solve(
+            luIR, lu_solve(luIR, self.__nextlevel(xc), trans=1), trans=1
         )
 
-    def __solveBoundary(self, method: str = "gauss") -> np.array:
+    def __solveboundary(self, method: str = "gauss") -> np.array:
         """
         Solves the boundary probabilities from the generator of the boundary
-        levels, up to a constant (see __normalizeBoundary). Assumes Neuts' matrix
+        levels, up to a constant (see __normalizeboundary). Assumes Neuts' matrix
         has been derived.
 
         Args:
@@ -865,17 +861,17 @@ class model:
 
         if method not in ("gauss", "power"):
             raise ValueError(f"method must be 'gauss' or 'power', not {method!r}.")
-        boundaryMat = self.__createBoundaryMatrix()
+        boundaryMat = self.__createboundarymatrix()
 
         if method == "gauss":
             # solve using gaussian elimination
-            x = self.__gaussianElim(boundaryMat)
+            x = self.__gaussianelim(boundaryMat)
         else:
             # solve using the power method
-            x = self.__powerMethod(boundaryMat)
+            x = self.__powermethod(boundaryMat)
         return x.ravel()
 
-    def __createBoundaryMatrix(self) -> sp.csr_array:
+    def __createboundarymatrix(self) -> sp.csr_array:
         """
         Returns the generator of the boundary part of the QBD process, i.e. the
         levels from zero to the number of servers, with the levels above folded in
@@ -885,21 +881,21 @@ class model:
             sp.csr_array: The boundary generator (sparse matrix).
         """
 
-        c = self.queue.servers
+        c = self.__queue.servers
         blocks = [[None] * (c + 1) for _ in range(c + 1)]
-        blocks[0][0] = _sparse.csr(self.queue.arrivalGenerator)
+        blocks[0][0] = _sparse.csr(self.__queue.arrivalphgen)
         for i in range(c):
-            blocks[i][i + 1] = self.subMats.createForwardInhomMatrix(i)
+            blocks[i][i + 1] = self.__submats.createforwardinhommatrix(i)
         for i in range(1, c + 1):
-            blocks[i][i - 1] = self.subMats.createBackwardInhomMatrix(i)
+            blocks[i][i - 1] = self.__submats.createbackwardinhommatrix(i)
         for i in range(1, c):
-            blocks[i][i] = self.subMats.createLocalInhomMatrix(
+            blocks[i][i] = self.__submats.createlocalinhommatrix(
                 i, blocks[i][i + 1], blocks[i][i - 1]
             )
-        blocks[c][c] = _sparse.csr(self.subMats.createCornerMatrix())
+        blocks[c][c] = _sparse.csr(self.__submats.createcornermatrix())
         return _sparse.csr(sp.bmat(blocks, format="csr"))
 
-    def __powerMethod(self, Q: sp.csr_array, maxIter: int = 100000) -> np.array:
+    def __powermethod(self, Q: sp.csr_array, maxiter: int = 100000) -> np.array:
         """
         Returns the stationary distribution of a generator, computed by the power
         method on the uniformized chain, starting from the uniform distribution.
@@ -909,13 +905,13 @@ class model:
 
         Args:
             Q (sp.csr_array): The generator (sparse matrix).
-            maxIter (int, default=100000): The maximum number of iterations.
+            maxiter (int, default=100000): The maximum number of iterations.
 
         Returns:
             np.array: The stationary distribution (column vector).
 
         Raises:
-            RuntimeError: If the power method does not converge within maxIter
+            RuntimeError: If the power method does not converge within maxiter
                 iterations.
         """
 
@@ -935,9 +931,9 @@ class model:
         nIter = 0
         while not (diff <= 0.1 * self.eps and dist <= 0.1 * self.eps):
             nIter += 1
-            if nIter > maxIter:
+            if nIter > maxiter:
                 raise RuntimeError(
-                    f"The power method did not converge within {maxIter} iterations."
+                    f"The power method did not converge within {maxiter} iterations."
                 )
             pi_old = np.copy(pi_new)
             # update
@@ -957,7 +953,7 @@ class model:
 
         return pi_new
 
-    def __gaussianElim(self, Q: sp.csr_array) -> np.array:
+    def __gaussianelim(self, Q: sp.csr_array) -> np.array:
         """
         Returns the stationary distribution of a generator, computed by Gaussian
         elimination: pi Q = 0 is solved with the last element of pi fixed at one,
@@ -988,144 +984,144 @@ class model:
 
         return pi
 
-    def __actualWaitDist(self, t: float, maxLevels: int = 100000) -> float:
+    def __actualwaitdist(self, t: float, maxlevels: int = 100000) -> float:
         """
         Returns the probability that an arriving customer waits longer than t units
         of time.
 
         Args:
             t (float): The time.
-            maxLevels (int, default=100000): The maximum number of levels added.
+            maxlevels (int, default=100000): The maximum number of levels added.
 
         Returns:
             float: The probability of waiting longer than t.
 
         Raises:
             RuntimeError: If the probability left out is not below a tenth of eps
-                within maxLevels levels.
+                within maxlevels levels.
         """
 
         # fundamental parameters
-        pw = self.probWait(type="actual")
+        pw = self.probwait(type="actual")
 
         # construct QBD observed by arriving customers that have to wait
         gamma_s = np.array([[1.0]])
         T_s = np.array([[-1.0]])
-        queue_s = Queue(
+        queue_s = _queue(
             gamma_s,
             T_s,
-            self.queue.serviceInitDistribution,
-            self.queue.serviceGenerator,
-            self.queue.servers,
-            checkStability=False,
+            self.__queue.serviceinitdist,
+            self.__queue.servicephgen,
+            self.__queue.servers,
+            checkstability=False,
         )
-        subMats_s = SubMatrices(queue_s)
-        ls = LocalStateSpace(queue_s)
-        ls.generateStateSpace(queue_s.servers)
-        subMats_s.createForwardMatrix(ls)
-        subMats_s.createBackwardMatrix()
-        subMats_s.createLocalMatrix()
+        subMats_s = _submatrices(queue_s)
+        ls = _localstatespace(queue_s)
+        ls.generatestatespace(queue_s.servers)
+        subMats_s.createforwardmatrix(ls)
+        subMats_s.createbackwardmatrix()
+        subMats_s.createlocalmatrix()
         lMat = _sparse.csr(
-            subMats_s.localMat + _sparse.diagonal(_sparse.rowSums(subMats_s.forwardMat))
+            subMats_s.localmat + _sparse.diagonal(_sparse.rowsums(subMats_s.forwardmat))
         )
-        bMat = subMats_s.backwardMat
+        bMat = subMats_s.backwardmat
         nSerStates = lMat.shape[0]
 
         # compute initial distribution, adding levels until the probability left
         # out is below a tenth of eps
         cm = 0
-        ct = self.queue.servers - 1
+        ct = self.__queue.servers - 1
         while (pw - cm) > 0.1 * self.eps:
             ct += 1
-            if ct - self.queue.servers >= maxLevels:
+            if ct - self.__queue.servers >= maxlevels:
                 raise RuntimeError(
                     "The brute method did not reach the tolerance within "
-                    f"{maxLevels} levels."
+                    f"{maxlevels} levels."
                 )
-            cm += np.sum(self.__arrivalEpochDist(ct))
+            cm += np.sum(self.__arrivalepochdist(ct))
 
-        y = np.zeros((1, (ct - self.queue.servers + 1) * nSerStates))
+        y = np.zeros((1, (ct - self.__queue.servers + 1) * nSerStates))
         z = 0
-        for k in range(self.queue.servers, ct + 1):
-            y[0, z : z + nSerStates] = self.__arrivalEpochDist(k)
+        for k in range(self.__queue.servers, ct + 1):
+            y[0, z : z + nSerStates] = self.__arrivalepochdist(k)
             z += nSerStates
 
         # employ uniformization
-        uni = BlockUniformization(bMat, lMat, eps=self.eps)
+        uni = _blockuniformization(bMat, lMat, eps=self.eps)
         return uni.run(y, t)
 
-    def __virtualWaitDist(self, t: float, maxLevels: int = 100000) -> float:
+    def __virtualwaitdist(self, t: float, maxlevels: int = 100000) -> float:
         """
         Returns the probability that a Poisson arrival waits longer than t units of
         time.
 
         Args:
             t (float): The time.
-            maxLevels (int, default=100000): The maximum number of levels added.
+            maxlevels (int, default=100000): The maximum number of levels added.
 
         Returns:
             float: The probability of waiting longer than t.
 
         Raises:
             RuntimeError: If the probability left out is not below a tenth of eps
-                within maxLevels levels.
+                within maxlevels levels.
         """
 
         # fundamental parameters
-        pw = self.probWait(type="virtual")
-        nArrPhases = self.queue.nPhasesArrival()
+        pw = self.probwait(type="virtual")
+        nArrPhases = self.__queue.nphasesarrival()
 
         # construct QBD observed by arriving customers that have to wait
         gamma_s = np.array([[1.0]])
         T_s = np.array([[-1.0]])
-        queue_s = Queue(
+        queue_s = _queue(
             gamma_s,
             T_s,
-            self.queue.serviceInitDistribution,
-            self.queue.serviceGenerator,
-            self.queue.servers,
-            checkStability=False,
+            self.__queue.serviceinitdist,
+            self.__queue.servicephgen,
+            self.__queue.servers,
+            checkstability=False,
         )
-        subMats_s = SubMatrices(queue_s)
-        ls = LocalStateSpace(queue_s)
-        ls.generateStateSpace(queue_s.servers)
-        subMats_s.createForwardMatrix(ls)
-        subMats_s.createBackwardMatrix()
-        subMats_s.createLocalMatrix()
+        subMats_s = _submatrices(queue_s)
+        ls = _localstatespace(queue_s)
+        ls.generatestatespace(queue_s.servers)
+        subMats_s.createforwardmatrix(ls)
+        subMats_s.createbackwardmatrix()
+        subMats_s.createlocalmatrix()
         lMat = _sparse.csr(
-            subMats_s.localMat + _sparse.diagonal(_sparse.rowSums(subMats_s.forwardMat))
+            subMats_s.localmat + _sparse.diagonal(_sparse.rowsums(subMats_s.forwardmat))
         )
-        bMat = subMats_s.backwardMat
+        bMat = subMats_s.backwardmat
         nSerStates = lMat.shape[0]
 
         # compute initial distribution, adding levels until the probability left
         # out is below a tenth of eps
         cm = 0
-        ct = self.queue.servers - 1
+        ct = self.__queue.servers - 1
         while (pw - cm) > 0.1 * self.eps:
             ct += 1
-            if ct - self.queue.servers >= maxLevels:
+            if ct - self.__queue.servers >= maxlevels:
                 raise RuntimeError(
                     "The brute method did not reach the tolerance within "
-                    f"{maxLevels} levels."
+                    f"{maxlevels} levels."
                 )
-            cm += np.sum(self.localStateDist(ct))
+            cm += np.sum(self.localstatedist(ct))
 
-        y = np.zeros((1, (ct - self.queue.servers + 1) * nSerStates))
+        y = np.zeros((1, (ct - self.__queue.servers + 1) * nSerStates))
         z = 0
-        for k in range(self.queue.servers, ct + 1):
+        for k in range(self.__queue.servers, ct + 1):
             # the probability of each service state, summed over the arrival
             # phases (the outer index)
             y[0, z : z + nSerStates] = np.reshape(
-                self.localStateDist(k), (nArrPhases, nSerStates)
+                self.localstatedist(k), (nArrPhases, nSerStates)
             ).sum(axis=0)
             z += nSerStates
 
         # employ uniformization
-        uni = BlockUniformization(bMat, lMat, eps=self.eps)
+        uni = _blockuniformization(bMat, lMat, eps=self.eps)
         return uni.run(y, t)
 
-    def __allBusyMatrices(self) -> tuple:
+    def __allbusymatrices(self) -> tuple:
         """
         Returns the matrices of the service process while all servers are busy, as
         a function of the service state (the number of busy servers in each service
@@ -1141,33 +1137,33 @@ class model:
 
         # the homogeneous blocks are A1 = T (x) I + I (x) Sc and A2 = I (x) Ac, with
         # the arrival phase as the outer index
-        nSerStates = self.ls.serviceSpaceSize(self.queue.servers)
+        nSerStates = self.__ls.servicespacesize(self.__queue.servers)
         Sc = _sparse.csr(
-            self.subMats.localMat[0:nSerStates, 0:nSerStates]
-            - self.queue.arrivalGenerator[0, 0] * _sparse.identity(nSerStates)
+            self.__submats.localmat[0:nSerStates, 0:nSerStates]
+            - self.__queue.arrivalphgen[0, 0] * _sparse.identity(nSerStates)
         )
-        Ac = _sparse.csr(self.subMats.backwardMat[0:nSerStates, 0:nSerStates])
+        Ac = _sparse.csr(self.__submats.backwardmat[0:nSerStates, 0:nSerStates])
         return Sc, Ac
 
-    def __levelSumDist(self) -> np.array:
+    def __levelsumdist(self) -> np.array:
         """
         Returns the sum of the local state distributions of the levels from the
         number of servers and up, i.e. x_c (I-R)^-1.
 
         Returns:
             np.array: The summed distribution (1-D array). Derived with the
-                boundary probabilities (see __normalizeBoundary); must not be
+                boundary probabilities (see __normalizeboundary); must not be
                 modified.
         """
 
-        return self.__levelSum
+        return self.__levelsum
 
-    def __waitDistPH(self, type: str) -> ph.dist:
+    def __waitdistph(self, type: str) -> ph.dist:
         """
         Returns the phase-type distribution of the waiting time. The distributions
         of both types are derived with Asmussen's method the first time this method
-        is called (by waitDist or waitDistParameters), and are stored in the
-        attribute waitPH.
+        is called (by waitdist or waitdistparameters), and are stored in the
+        attribute __waitph.
 
         In all-busy time, let a be the distribution of the service state, pB the
         probability that all servers are busy, and T the matrix that solves
@@ -1211,19 +1207,19 @@ class model:
             Applied Probability, 21, 159-180.
         """
 
-        if self.waitPH is None:
-            Sc, Ac = self.__allBusyMatrices()
+        if self.__waitph is None:
+            Sc, Ac = self.__allbusymatrices()
             nSerStates = Sc.shape[0]
             identS = np.identity(nSerStates)
             ScDense = _sparse.dense(Sc)
-            alpha = np.asarray(self.queue.arrivalInitDistribution, dtype=float)
-            exitRates = np.asarray(self.queue.arrivalExitRates, dtype=float)
+            alpha = np.asarray(self.__queue.arrivalinitdist, dtype=float)
+            exitRates = np.asarray(self.__queue.arrivalexitrates, dtype=float)
 
             # Sengupta's matrix T = Sc + H(T) Ac, with H(T) taken from the QBD
             hMat = np.matmul(
                 np.kron(alpha, identS),
                 np.linalg.solve(
-                    -self.subMats.createCornerMatrix(), np.kron(exitRates, identS)
+                    -self.__submats.createcornermatrix(), np.kron(exitRates, identS)
                 ),
             )
             T = ScDense + hMat @ Ac
@@ -1231,14 +1227,14 @@ class model:
             # the service state in all-busy time, summed over the arrival phases
             # (the outer index)
             v = np.reshape(
-                self.__levelSumDist(), (self.queue.nPhasesArrival(), nSerStates)
+                self.__levelsumdist(), (self.__queue.nphasesarrival(), nSerStates)
             ).sum(axis=0)
             pB = np.sum(v)
             a = v / pB
 
             # the actual waiting time, by time reversal on the service states in use
             phi = np.matmul(T - ScDense, np.ones(nSerStates))
-            pWait = pB * np.dot(a, phi) / self.arrivalRate
+            pWait = pB * np.dot(a, phi) / self.__arrivalrate
             keep = a > 1e-12 * np.max(a)
             aKeep = a[keep]
             r = aKeep * phi[keep] / np.dot(aKeep, phi[keep])
@@ -1247,14 +1243,14 @@ class model:
                 np.matmul(np.transpose(T[np.ix_(keep, keep)]), np.diag(aKeep)),
             )
 
-            self.waitPH = {
+            self.__waitph = {
                 "actual": ph.dist(initdist=(pWait * r)[np.newaxis, :], phgen=G),
                 "virtual": ph.dist(initdist=(pB * aKeep)[np.newaxis, :], phgen=G),
             }
-        return self.waitPH[type]
+        return self.__waitph[type]
 
-    def __ramaswamiWaitDist(
-        self, t: float, type: str, maxTerms: int = 1000000
+    def __ramaswamiwaitdist(
+        self, t: float, type: str, maxterms: int = 1000000
     ) -> float:
         """
         Returns the probability of waiting longer than t units of time, evaluated by
@@ -1262,21 +1258,21 @@ class model:
 
             P(W>t) = sum_n d_n exp(-theta t) (theta t)^n / n!.
 
-        The coefficients d_n are those of __ramaswamiSeries. The series is cut at
+        The coefficients d_n are those of __ramaswamiseries. The series is cut at
         the first d_n below a tenth of eps.
 
         Args:
             t (float): The time.
             type (str): "actual" for the waiting time of arriving customers, or
                 "virtual" for that of Poisson arrivals.
-            maxTerms (int, default=1000000): The maximum number of terms in the
+            maxterms (int, default=1000000): The maximum number of terms in the
                 series.
 
         Returns:
             float: The probability of waiting longer than t.
 
         Raises:
-            RuntimeError: If d_n is not below a tenth of eps within maxTerms terms.
+            RuntimeError: If d_n is not below a tenth of eps within maxterms terms.
 
         References:
             Ramaswami, V., & Lucantoni, D. M. (1985). Algorithms for the
@@ -1284,19 +1280,19 @@ class model:
             393-417.
         """
 
-        series = self.__ramaswamiSeries(type)
+        series = self.__ramaswamiseries(type)
         d = series["d"]
         n = 0
         while d[n] > 0.1 * self.eps:
             n += 1
             if n == len(d):
-                self.__extendRamaswamiSeries(series, maxTerms)
+                self.__extendramaswamiseries(series, maxterms)
         d = np.array(d[: n + 1])
         if t == 0:
             return d[0]
         return np.sum(d * poisson.pmf(np.arange(d.size), series["theta"] * t))
 
-    def __ramaswamiSeries(self, type: str) -> dict:
+    def __ramaswamiseries(self, type: str) -> dict:
         """
         Returns the uniformization series of the waiting time of the given type,
         starting it the first time it is needed. While all servers are busy, the
@@ -1308,7 +1304,7 @@ class model:
         P = I + Sc/theta and P0 = Ac/theta. F weights the arrival phases by their
         exit rates divided by the arrival rate ("actual") or by one ("virtual").
         The coefficients d_n do not depend on t. The series is stored in the
-        attribute uniformizationTerms and extended by __extendRamaswamiSeries as far
+        attribute __uniformizationterms and extended by __extendramaswamiseries as far
         as a calculation needs. Far out in the series, d_n falls below the smallest
         floating-point number, so H_n is rescaled and log(d_n) is stored as well.
         The recursion is carried out on the transposes, H_{n+1}' = P' H_n' +
@@ -1331,8 +1327,8 @@ class model:
             393-417.
         """
 
-        if type not in self.uniformizationTerms:
-            Sc, Ac = self.__allBusyMatrices()
+        if type not in self.__uniformizationterms:
+            Sc, Ac = self.__allbusymatrices()
             nSerStates = Sc.shape[0]
             identS = np.identity(nSerStates)
 
@@ -1344,55 +1340,55 @@ class model:
             # weights of the arrival phases
             if type == "actual":
                 weights = (
-                    np.asarray(self.queue.arrivalExitRates, dtype=float)
-                    / self.arrivalRate
+                    np.asarray(self.__queue.arrivalexitrates, dtype=float)
+                    / self.__arrivalrate
                 )
             else:
-                weights = np.ones((self.queue.nPhasesArrival(), 1))
+                weights = np.ones((self.__queue.nphasesarrival(), 1))
             HT = np.kron(np.transpose(weights), identS)
 
             # the level sums, x_c (I-R)^-1
-            left = self.__levelSumDist()
+            left = self.__levelsumdist()
             d0 = np.matmul(np.matmul(HT, left), np.ones(nSerStates)).item()
-            self.uniformizationTerms[type] = {
+            self.__uniformizationterms[type] = {
                 "theta": theta,
                 "d": [d0],
                 "logd": [math.log(d0) if d0 > 0 else -math.inf],
                 "HT": HT,
-                "PT": _sparse.forProducts(P.T),
-                "P0T": _sparse.forProducts(P0.T),
+                "PT": _sparse.forproducts(P.T),
+                "P0T": _sparse.forproducts(P0.T),
                 "left": left,
                 "logScale": 0.0,
             }
-        return self.uniformizationTerms[type]
+        return self.__uniformizationterms[type]
 
-    def __extendRamaswamiSeries(self, series: dict, maxTerms: int) -> None:
+    def __extendramaswamiseries(self, series: dict, maxterms: int) -> None:
         """
         Derives the next coefficient d_n of a uniformization series and appends it
-        to the series (see __ramaswamiSeries).
+        to the series (see __ramaswamiseries).
 
         Args:
             series (dict): The series.
-            maxTerms (int): The maximum number of terms in the series.
+            maxterms (int): The maximum number of terms in the series.
 
         Returns:
             None
 
         Raises:
-            RuntimeError: If the series already has maxTerms terms.
+            RuntimeError: If the series already has maxterms terms.
         """
-        if len(series["d"]) >= maxTerms:
+        if len(series["d"]) >= maxterms:
             raise RuntimeError(
                 "The uniformization series did not reach the tolerance within "
-                f"{maxTerms} terms."
+                f"{maxterms} terms."
             )
         HT = series["HT"]
         # (R H)' = H' R', using only the rows of R that are not zero
-        if self.__neutsRows is None:
-            RHT = np.matmul(HT, np.transpose(self.__neutsTop))
+        if self.__neutsrows is None:
+            RHT = np.matmul(HT, np.transpose(self.__neutstop))
         else:
             RHT = np.zeros_like(HT)
-            RHT[:, self.__neutsRows] = np.matmul(HT, np.transpose(self.__neutsTop))
+            RHT[:, self.__neutsrows] = np.matmul(HT, np.transpose(self.__neutstop))
         # H' P + (R H)' P0, transposed
         HT = series["PT"] @ HT + series["P0T"] @ RHT
         # rescale H before its elements fall below the smallest floating-point
@@ -1410,8 +1406,8 @@ class model:
             series["logd"].append(-math.inf)
             series["d"].append(0.0)
 
-    def __ramaswamiSum(
-        self, type: str, k: int, ratio: float, maxTerms: int = 1000000
+    def __ramaswamisum(
+        self, type: str, k: int, ratio: float, maxterms: int = 1000000
     ) -> float:
         """
         Returns the sum of the coefficients d_n of the uniformization series,
@@ -1430,18 +1426,18 @@ class model:
                 "virtual" for that of Poisson arrivals.
             k (int): The order of the moment.
             ratio (float): The ratio of the geometric weights.
-            maxTerms (int, default=1000000): The maximum number of terms in the
+            maxterms (int, default=1000000): The maximum number of terms in the
                 series.
 
         Returns:
             float: The weighted sum.
 
         Raises:
-            RuntimeError: If the sum does not reach the tolerance within maxTerms
+            RuntimeError: If the sum does not reach the tolerance within maxterms
                 terms, or the terms grow beyond the largest floating-point number.
         """
 
-        series = self.__ramaswamiSeries(type)
+        series = self.__ramaswamiseries(type)
         d = series["d"]
         logd = series["logd"]
         logRatio = math.log(ratio)
@@ -1451,7 +1447,7 @@ class model:
         n = 0
         while True:
             if n == len(d):
-                self.__extendRamaswamiSeries(series, maxTerms)
+                self.__extendramaswamiseries(series, maxterms)
             if n > 0:
                 logWeight += logRatio + math.log((n + k - 1) / n)
             if logd[n] + logWeight > 700:
@@ -1470,23 +1466,23 @@ class model:
             previous = term
             n += 1
 
-    def __waitDecayRate(self) -> float:
+    def __waitdecayrate(self) -> float:
         """
         Returns the decay rate of the waiting time, -max Re(eig(G)), where G is the
         generator of its phase-type distribution (the same for both types). The
         moment generating function of the waiting time is finite below the decay
         rate. It is derived the first time it is needed and stored in the attribute
-        decayRate.
+        __decayrate.
 
         Returns:
             float: The decay rate.
         """
-        if self.decayRate is None:
-            phGen = self.waitDistParameters(type="actual")[1]
-            self.decayRate = float(-np.max(np.linalg.eigvals(phGen).real))
-        return self.decayRate
+        if self.__decayrate is None:
+            phGen = self.waitdistparameters(type="actual")[1]
+            self.__decayrate = float(-np.max(np.linalg.eigvals(phGen).real))
+        return self.__decayrate
 
-    def __fixVector(self, vec: np.array, name: str) -> np.array:
+    def __fixvector(self, vec: np.array, name: str) -> np.array:
         """
         Converts an input vector to a NumPy row vector of floats.
 
@@ -1514,7 +1510,7 @@ class model:
             raise ValueError(f"{name} must hold one or more finite numbers.")
         return vec.reshape(1, -1)
 
-    def __fixMatrix(self, mat: np.array, name: str) -> np.array:
+    def __fixmatrix(self, mat: np.array, name: str) -> np.array:
         """
         Converts an input matrix to a square NumPy array of floats.
 
@@ -1541,7 +1537,7 @@ class model:
             raise ValueError(f"{name} must hold one or more finite numbers.")
         return mat
 
-    def __fixScalar(self, n: int, name: str, minimum: int) -> int:
+    def __fixscalar(self, n: int, name: str, minimum: int) -> int:
         """
         Converts an input scalar to an integer of at least minimum. A float is
         accepted if it is a whole number.
@@ -1566,7 +1562,7 @@ class model:
             )
         return int(n)
 
-    def __checkPhaseType(self, dist: np.array, gen: np.array, name: str) -> None:
+    def __checkphasetype(self, dist: np.array, gen: np.array, name: str) -> None:
         """
         Checks that an initial distribution and a phase-type generator define a
         phase-type distribution: the initial distribution is non-negative and sums

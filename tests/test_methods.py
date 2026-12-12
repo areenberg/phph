@@ -2,11 +2,11 @@
 
 """
 In this program, we evaluate ten PH/PH/C queues and check that the methods of phph agree with
-each other. The three methods of waitDist must agree, and so must the methods deriving Neuts' matrix
+each other. The three methods of waitdist must agree, and so must the methods deriving Neuts' matrix
 and the boundary probabilities. The parameters of the waiting time distribution must define a phase-type
 distribution with the probability of waiting and the mean waiting time, and the methods asmussen and
 ramaswami must agree on the moments and the moment generating function of the waiting time. The results
-must not depend on the order in which the methods are called, and the method brute of waitDist must
+must not depend on the order in which the methods are called, and the method brute of waitdist must
 follow the tolerance eps of the model.
 """
 
@@ -35,20 +35,20 @@ import phph
 tol = 1e-12
 
 #Largest relative difference allowed between the parameters of the waiting time
-#distribution and probWait and meanWaitingTime (largest measured 4.2e-10 for the sum
+#distribution and probwait and meanwaitingtime (largest measured 4.2e-10 for the sum
 #of the initial distribution and 5.5e-10 for the mean)
 parameterTol = 1e-8
 
-#Points at which waitDist is compared between its methods and between the methods
+#Points at which waitdist is compared between its methods and between the methods
 #deriving Neuts' matrix and the boundary probabilities, in units of E[W|W>0]
 waitPointMultiples = np.array([0.0, 0.1, 0.25, 0.5, 0.8, 1.2, 1.8, 2.7])
 
-#Largest difference allowed between the methods of waitDist (brute and ramaswami
+#Largest difference allowed between the methods of waitdist (brute and ramaswami
 #leave out probability below a tenth of the model's eps of 1e-9)
 waitMethods = ("asmussen", "ramaswami", "brute")
 methodTol = 1e-8
 
-#Tolerance of the model when checking that the method brute of waitDist follows eps,
+#Tolerance of the model when checking that the method brute of waitdist follows eps,
 #and the largest difference allowed between brute and asmussen at that tolerance
 bruteEps = 1e-12
 bruteTol = 1e-12
@@ -121,15 +121,15 @@ queues = (
 )
 
 #Means compared between the methods deriving Neuts' matrix and the boundary probabilities
-means = ("meanWaitingTime actual", "meanWaitingTime virtual", "meanResponse actual", "meanResponse virtual",
-         "meanOccupancy actual", "meanOccupancy virtual", "meanQueueLength actual", "meanQueueLength virtual")
+means = ("meanwaitingtime actual", "meanwaitingtime virtual", "meanresponse actual", "meanresponse virtual",
+         "meanoccupancy actual", "meanoccupancy virtual", "meanqueuelength actual", "meanqueuelength virtual")
 
 #--------------------------------
 #   FUNCTIONS
 #--------------------------------
 
 def isFeasible(initDist, phGen):
-    #checks that (initDist, phGen) is a phase-type distribution
+    #checks that (initdist, phGen) is a phase-type distribution
     if initDist.ndim != 1 or phGen.shape != (initDist.size, initDist.size):
         return False
     if np.any(initDist < 0.0) or abs(np.sum(initDist) - 1.0) > tol:
@@ -165,17 +165,17 @@ def newModel(case, label, *args, **kwargs):
         options = ", ".join("%s=%r" % (key, value) for key, value in kwargs.items())
         sys.exit("Validation test failed. Queue %d (%s): phph.model(%s) raised %s: %s" % (case, label, options, type(error).__name__, error))
 
-def solverMetrics(case, label, mdl, points):
-    #the means, the probabilities, waitDist at the points and probK up to twice the
+def solverMetrics(case, label, mdl, servers, points):
+    #the means, the probabilities, waitdist at the points and probk up to twice the
     #number of servers, compared between the methods deriving Neuts' matrix and the
     #boundary probabilities
     values = [metric(case, label, "%s(type='%s')" % tuple(name.split()), getattr(mdl, name.split()[0]), type=name.split()[1]) for name in means]
-    for name in ("probWait", "probEmpty"):
+    for name in ("probwait", "probempty"):
         for kind in ("actual", "virtual"):
             values.append(metric(case, label, "%s(type='%s')" % (name, kind), getattr(mdl, name), type=kind))
     for kind in ("actual", "virtual"):
-        values += [metric(case, label, "waitDist(%g, type='%s')" % (point, kind), mdl.waitDist, point, type=kind) for point in points]
-        values += [metric(case, label, "probK(%d, type='%s')" % (k, kind), mdl.probK, k, type=kind) for k in range(2 * mdl.queue.servers)]
+        values += [metric(case, label, "waitdist(%g, type='%s')" % (point, kind), mdl.waitdist, point, type=kind) for point in points]
+        values += [metric(case, label, "probk(%d, type='%s')" % (k, kind), mdl.probk, k, type=kind) for k in range(2 * servers)]
     return np.array(values)
 
 #--------------------------------
@@ -196,60 +196,60 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
 
     theory = {}
     for waitType in ("actual", "virtual"):
-        theory["probWait %s" % waitType] = metric(case, label, "probWait(type='%s')" % waitType, mdl.probWait, type=waitType)
-        theory["meanWaitingTime %s" % waitType] = metric(case, label, "meanWaitingTime(type='%s')" % waitType, mdl.meanWaitingTime, type=waitType)
+        theory["probwait %s" % waitType] = metric(case, label, "probwait(type='%s')" % waitType, mdl.probwait, type=waitType)
+        theory["meanwaitingtime %s" % waitType] = metric(case, label, "meanwaitingtime(type='%s')" % waitType, mdl.meanwaitingtime, type=waitType)
 
     #The distribution observed by the customers must sum to one, P(K<C) + P(W>0) = 1
-    total = sum(metric(case, label, "probK(%d, type='actual')" % k, mdl.probK, k, type="actual") for k in range(servers)) + theory["probWait actual"]
+    total = sum(metric(case, label, "probk(%d, type='actual')" % k, mdl.probk, k, type="actual") for k in range(servers)) + theory["probwait actual"]
     if not abs(total - 1.0) <= tol:
         sys.exit("Validation test failed. Queue %d (%s): P(K<C) + P(W>0) observed by the customers is %.15g, not one." % (case, label, total))
 
     #The parameters of the waiting time distribution must define a phase-type distribution
-    #whose initial distribution sums to probWait and whose mean is meanWaitingTime
+    #whose initial distribution sums to probwait and whose mean is meanwaitingtime
     for waitType in ("actual", "virtual"):
         try:
-            initDist, phGen = mdl.waitDistParameters(type=waitType)
+            initDist, phGen = mdl.waitdistparameters(type=waitType)
         except Exception as error:
-            sys.exit("Validation test failed. Queue %d (%s): waitDistParameters(type='%s') raised %s: %s" % (case, label, waitType, type(error).__name__, error))
+            sys.exit("Validation test failed. Queue %d (%s): waitdistparameters(type='%s') raised %s: %s" % (case, label, waitType, type(error).__name__, error))
         initDist = np.ravel(initDist)
         if not isFeasible(initDist / np.sum(initDist), phGen):
-            sys.exit("Validation test failed. Queue %d (%s): waitDistParameters(type='%s') is not a phase-type distribution." % (case, label, waitType))
-        expected = theory["probWait %s" % waitType]
+            sys.exit("Validation test failed. Queue %d (%s): waitdistparameters(type='%s') is not a phase-type distribution." % (case, label, waitType))
+        expected = theory["probwait %s" % waitType]
         if not abs(np.sum(initDist) - expected) <= parameterTol * expected:
-            sys.exit("Validation test failed. Queue %d (%s): the initial distribution of waitDistParameters(type='%s') sums to %.15g, not probWait %.15g." % (case, label, waitType, np.sum(initDist), expected))
-        expected = theory["meanWaitingTime %s" % waitType]
+            sys.exit("Validation test failed. Queue %d (%s): the initial distribution of waitdistparameters(type='%s') sums to %.15g, not probwait %.15g." % (case, label, waitType, np.sum(initDist), expected))
+        expected = theory["meanwaitingtime %s" % waitType]
         if not abs(phMean(initDist, phGen) - expected) <= parameterTol * expected:
-            sys.exit("Validation test failed. Queue %d (%s): the mean of waitDistParameters(type='%s') is %.15g, not meanWaitingTime %.15g." % (case, label, waitType, phMean(initDist, phGen), expected))
+            sys.exit("Validation test failed. Queue %d (%s): the mean of waitdistparameters(type='%s') is %.15g, not meanwaitingtime %.15g." % (case, label, waitType, phMean(initDist, phGen), expected))
 
-    #waitDistParameters must also work when it is the first method called on a new
-    #model, before waitDist has derived the parameters, and print nothing. The
-    #parameters must be the same as when waitDist derives them first
+    #waitdistparameters must also work when it is the first method called on a new
+    #model, before waitdist has derived the parameters, and print nothing. The
+    #parameters must be the same as when waitdist derives them first
     for waitType in ("actual", "virtual"):
         mdlParametersFirst = newModel(case, label, arrInit, arrGen, serInit, serGen, servers)
         output = io.StringIO()
         try:
             with contextlib.redirect_stdout(output):
-                parametersFirst = mdlParametersFirst.waitDistParameters(type=waitType)
+                parametersFirst = mdlParametersFirst.waitdistparameters(type=waitType)
         except Exception as error:
-            sys.exit("Validation test failed. Queue %d (%s): waitDistParameters(type='%s') on a new model raised %s: %s" % (case, label, waitType, type(error).__name__, error))
+            sys.exit("Validation test failed. Queue %d (%s): waitdistparameters(type='%s') on a new model raised %s: %s" % (case, label, waitType, type(error).__name__, error))
         if output.getvalue() != "":
-            sys.exit("Validation test failed. Queue %d (%s): waitDistParameters(type='%s') on a new model printed %r." % (case, label, waitType, output.getvalue()))
+            sys.exit("Validation test failed. Queue %d (%s): waitdistparameters(type='%s') on a new model printed %r." % (case, label, waitType, output.getvalue()))
         mdlWaitFirst = newModel(case, label, arrInit, arrGen, serInit, serGen, servers)
-        metric(case, label, "waitDist(1, type='%s')" % waitType, mdlWaitFirst.waitDist, 1.0, type=waitType)
-        parametersAfter = mdlWaitFirst.waitDistParameters(type=waitType)
+        metric(case, label, "waitdist(1, type='%s')" % waitType, mdlWaitFirst.waitdist, 1.0, type=waitType)
+        parametersAfter = mdlWaitFirst.waitdistparameters(type=waitType)
         if parametersFirst is None or any(np.shape(first) != np.shape(after) or np.any(np.asarray(first) != np.asarray(after)) for first, after in zip(parametersFirst, parametersAfter)):
-            sys.exit("Validation test failed. Queue %d (%s): waitDistParameters(type='%s') differs between a new model and one where waitDist has derived the parameters." % (case, label, waitType))
+            sys.exit("Validation test failed. Queue %d (%s): waitdistparameters(type='%s') differs between a new model and one where waitdist has derived the parameters." % (case, label, waitType))
 
     #The moments, the variance and the moment generating function of the waiting time
     #must agree between the methods asmussen and ramaswami. The decay rate of the
     #waiting time is -max Re(eig(G)), where G is its generator
-    decayRate = -np.max(np.linalg.eigvals(mdl.waitDistParameters()[1]).real)
+    decayRate = -np.max(np.linalg.eigvals(mdl.waitdistparameters()[1]).real)
     for waitType in ("actual", "virtual"):
-        conditional = theory["meanWaitingTime %s" % waitType] / theory["probWait %s" % waitType]
-        calls = [("waitMoment(%d, type='%s'" % (k, waitType), mdl.waitMoment, (k,)) for k in momentOrders]
-        calls += [("meanWaitingTime(type='%s'" % waitType, mdl.meanWaitingTime, ()),
-                  ("varWaitingTime(type='%s'" % waitType, mdl.varWaitingTime, ())]
-        calls += [("waitMGF(%.6g, type='%s'" % (point, waitType), mdl.waitMGF, (point,))
+        conditional = theory["meanwaitingtime %s" % waitType] / theory["probwait %s" % waitType]
+        calls = [("waitmoment(%d, type='%s'" % (k, waitType), mdl.waitmoment, (k,)) for k in momentOrders]
+        calls += [("meanwaitingtime(type='%s'" % waitType, mdl.meanwaitingtime, ()),
+                  ("varwaitingtime(type='%s'" % waitType, mdl.varwaitingtime, ())]
+        calls += [("waitmgf(%.6g, type='%s'" % (point, waitType), mdl.waitmgf, (point,))
                   for point in [fraction * decayRate for fraction in mgfFractions] + [multiple / conditional for multiple in mgfMultiples]]
         for name, function, args in calls:
             values = [metric(case, label, "%s, method='%s')" % (name, method), function, *args, type=waitType, method=method) for method in ("asmussen", "ramaswami")]
@@ -257,57 +257,57 @@ for case, (label, arrInit, arrGen, serInit, serGen, servers, load) in enumerate(
                 sys.exit("Validation test failed. Queue %d (%s): %s) differs by %.3g (relative) between methods 'asmussen' and 'ramaswami'." % (case, label, name, abs(values[1] - values[0]) / abs(values[0])))
 
     #Each of these methods must also work when it is the first one called on a new model,
-    #before waitDist or waitDistParameters has derived anything, and print nothing. It
-    #must give the same value as on the model above after waitDist, and so must waitDist
+    #before waitdist or waitdistparameters has derived anything, and print nothing. It
+    #must give the same value as on the model above after waitdist, and so must waitdist
     #called afterwards on the new model, at E[W] and far in the tail, at 20 E[W|W>0]
-    waitPoints = (theory["meanWaitingTime actual"], 20.0 * theory["meanWaitingTime actual"] / theory["probWait actual"])
+    waitPoints = (theory["meanwaitingtime actual"], 20.0 * theory["meanwaitingtime actual"] / theory["probwait actual"])
     for method in ("asmussen", "ramaswami"):
         for waitType in ("actual", "virtual"):
-            for name, args in (("meanWaitingTime", ()), ("varWaitingTime", ()), ("waitMoment", (3,)), ("waitMGF", (0.5 * decayRate,))):
+            for name, args in (("meanwaitingtime", ()), ("varwaitingtime", ()), ("waitmoment", (3,)), ("waitmgf", (0.5 * decayRate,))):
                 call = "%s(%stype='%s', method='%s')" % (name, "".join("%.6g, " % arg for arg in args), waitType, method)
                 mdlFirst = newModel(case, label, arrInit, arrGen, serInit, serGen, servers)
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
                     first = metric(case, label, call, getattr(mdlFirst, name), *args, type=waitType, method=method)
-                    firstWait = [metric(case, label, "waitDist(%.6g) after %s" % (waitPoint, call), mdlFirst.waitDist, waitPoint, type=waitType, method=method) for waitPoint in waitPoints]
+                    firstWait = [metric(case, label, "waitdist(%.6g) after %s" % (waitPoint, call), mdlFirst.waitdist, waitPoint, type=waitType, method=method) for waitPoint in waitPoints]
                 if output.getvalue() != "":
                     sys.exit("Validation test failed. Queue %d (%s): %s on a new model printed %r." % (case, label, call, output.getvalue()))
-                waitValue = [metric(case, label, "waitDist(%.6g, type='%s', method='%s')" % (waitPoint, waitType, method), mdl.waitDist, waitPoint, type=waitType, method=method) for waitPoint in waitPoints]
+                waitValue = [metric(case, label, "waitdist(%.6g, type='%s', method='%s')" % (waitPoint, waitType, method), mdl.waitdist, waitPoint, type=waitType, method=method) for waitPoint in waitPoints]
                 if first != metric(case, label, call, getattr(mdl, name), *args, type=waitType, method=method) or firstWait != waitValue:
-                    sys.exit("Validation test failed. Queue %d (%s): %s, or waitDist after it, gives a different value when it is the first method called on a new model." % (case, label, call))
+                    sys.exit("Validation test failed. Queue %d (%s): %s, or waitdist after it, gives a different value when it is the first method called on a new model." % (case, label, call))
 
-    #The methods of waitDist must agree at the points
-    conditionalMean = theory["meanWaitingTime actual"] / theory["probWait actual"]
+    #The methods of waitdist must agree at the points
+    conditionalMean = theory["meanwaitingtime actual"] / theory["probwait actual"]
     points = waitPointMultiples * conditionalMean
     for waitType in ("actual", "virtual"):
         values = {}
         for method in waitMethods:
-            values[method] = np.array([metric(case, label, "waitDist(%g, type='%s', method='%s')" % (point, waitType, method), mdl.waitDist, point, type=waitType, method=method) for point in points])
+            values[method] = np.array([metric(case, label, "waitdist(%g, type='%s', method='%s')" % (point, waitType, method), mdl.waitdist, point, type=waitType, method=method) for point in points])
         for method in waitMethods[1:]:
             difference = np.max(np.abs(values[method] - values[waitMethods[0]]))
             if not difference <= methodTol:
-                sys.exit("Validation test failed. Queue %d (%s): waitDist %s differs by %.3g between methods '%s' and '%s'." % (case, label, waitType, difference, waitMethods[0], method))
-        #P(W>0) must equal probWait
-        difference = abs(values[waitMethods[0]][0] - theory["probWait %s" % waitType])
+                sys.exit("Validation test failed. Queue %d (%s): waitdist %s differs by %.3g between methods '%s' and '%s'." % (case, label, waitType, difference, waitMethods[0], method))
+        #P(W>0) must equal probwait
+        difference = abs(values[waitMethods[0]][0] - theory["probwait %s" % waitType])
         if not difference <= methodTol:
-            sys.exit("Validation test failed. Queue %d (%s): waitDist(0, type='%s') differs by %.3g from probWait." % (case, label, waitType, difference))
+            sys.exit("Validation test failed. Queue %d (%s): waitdist(0, type='%s') differs by %.3g from probwait." % (case, label, waitType, difference))
 
-    #The method brute of waitDist must follow eps: with a smaller eps of the model, it
+    #The method brute of waitdist must follow eps: with a smaller eps of the model, it
     #must agree with asmussen to that tolerance
     mdlEps = newModel(case, label, arrInit, arrGen, serInit, serGen, servers, eps=bruteEps)
     for waitType in ("actual", "virtual"):
-        difference = max(abs(metric(case, label, "waitDist(%g, type='%s', method='brute')" % (point, waitType), mdlEps.waitDist, point, type=waitType, method="brute")
-                             - metric(case, label, "waitDist(%g, type='%s')" % (point, waitType), mdlEps.waitDist, point, type=waitType)) for point in points)
+        difference = max(abs(metric(case, label, "waitdist(%g, type='%s', method='brute')" % (point, waitType), mdlEps.waitdist, point, type=waitType, method="brute")
+                             - metric(case, label, "waitdist(%g, type='%s')" % (point, waitType), mdlEps.waitdist, point, type=waitType)) for point in points)
         if not difference <= bruteTol:
-            sys.exit("Validation test failed. Queue %d (%s): with eps=%g, waitDist %s differs by %.3g between methods 'asmussen' and 'brute'." % (case, label, bruteEps, waitType, difference))
+            sys.exit("Validation test failed. Queue %d (%s): with eps=%g, waitdist %s differs by %.3g between methods 'asmussen' and 'brute'." % (case, label, bruteEps, waitType, difference))
 
     #The methods deriving Neuts' matrix and the boundary probabilities must agree
     #with the default
-    defaultValues = solverMetrics(case, label, mdl, points)
+    defaultValues = solverMetrics(case, label, mdl, servers, points)
     for neutsMethod, boundaryMethod in solverMethods:
-        mdlSolver = newModel(case, label, arrInit, arrGen, serInit, serGen, servers, neutsMethod=neutsMethod, boundaryMethod=boundaryMethod)
-        difference = np.max(np.abs(solverMetrics(case, label, mdlSolver, points) - defaultValues) / defaultValues)
+        mdlSolver = newModel(case, label, arrInit, arrGen, serInit, serGen, servers, neutsmethod=neutsMethod, boundarymethod=boundaryMethod)
+        difference = np.max(np.abs(solverMetrics(case, label, mdlSolver, servers, points) - defaultValues) / defaultValues)
         if not difference <= solverTol:
-            sys.exit("Validation test failed. Queue %d (%s): the metrics differ by %.3g (relative) between the default methods and neutsMethod='%s', boundaryMethod='%s'." % (case, label, difference, neutsMethod, boundaryMethod))
+            sys.exit("Validation test failed. Queue %d (%s): the metrics differ by %.3g (relative) between the default methods and neutsmethod='%s', boundarymethod='%s'." % (case, label, difference, neutsMethod, boundaryMethod))
 
 print("test_methods passed!")
